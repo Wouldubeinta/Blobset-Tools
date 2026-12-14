@@ -2,6 +2,7 @@
 
 #include "app_orchestrator.h"
 #include "dds_image_provider.h"
+#include "player_rating.h"
 #include "rll4_lists.h"
 #include "rll4_save_lists.h"
 #include "career_match_stats.h"
@@ -79,26 +80,13 @@ const QStringList kNinesPositions = {u"1"_s, u"2"_s, u"3"_s, u"4"_s, u"5"_s, u"6
                                      u"13 - Interchange 4"_s, u"14 - Interchange 5"_s};
 const QStringList kTeamRoles = {u"Captain"_s, u"Goal Kicker"_s, u"Play Maker 1"_s, u"Play Maker 2"_s};
 
-struct RatingTerm {
-    QString field;
-    int mul;
-    int div;
-};
-
-// The C# editor's Rating.cs (and OrigRating.cs, the same sums): per primary role, the stats that count.
-const QList<QList<RatingTerm>>& ratingTerms() {
-    static const QList<QList<RatingTerm>> terms = {
-        {{u"technicalAbility.strength"_s, 100, 90}, {u"technicalAbility.agility"_s, 1, 1}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 85}, {u"technicalAbility.sprintSpeed"_s, 1, 1}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.longPass"_s, 1, 1}, {u"skills.evasionSkills.sideStep"_s, 1, 1}, {u"skills.miscSkills.contestedCollect"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 100, 90}, {u"technicalAbility.agility"_s, 1, 1}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 85}, {u"technicalAbility.sprintSpeed"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}, {u"skills.evasionSkills.dummyPass"_s, 1, 1}, {u"skills.evasionSkills.fend"_s, 1, 1}, {u"skills.evasionSkills.sideStep"_s, 1, 1}, {u"skills.evasionSkills.breakTackle"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.tackleSkills.driveTackle"_s, 1, 1}, {u"skills.tackleSkills.diveTackle"_s, 1, 1}, {u"skills.miscSkills.contestedCollect"_s, 1, 1}, {u"skills.miscSkills.diveCollect"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 100, 90}, {u"technicalAbility.agility"_s, 1, 1}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 85}, {u"technicalAbility.sprintSpeed"_s, 1, 1}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}, {u"skills.evasionSkills.dummyPass"_s, 1, 1}, {u"skills.evasionSkills.sideStep"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.miscSkills.contestedCollect"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 100, 95}, {u"technicalAbility.agility"_s, 1, 1}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 85}, {u"technicalAbility.sprintSpeed"_s, 100, 95}, {u"skills.evasionSkills.dummyPass"_s, 1, 1}, {u"skills.kickingSkills.grubberKick"_s, 1, 1}, {u"skills.kickingSkills.puntKick"_s, 1, 1}, {u"skills.kickingSkills.bombKick"_s, 1, 1}, {u"skills.kickingSkills.fieldgoalKick"_s, 1, 1}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.longPass"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 100, 95}, {u"technicalAbility.agility"_s, 1, 1}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 85}, {u"technicalAbility.sprintSpeed"_s, 100, 95}, {u"skills.kickingSkills.grubberKick"_s, 1, 1}, {u"skills.kickingSkills.puntKick"_s, 1, 1}, {u"skills.kickingSkills.bombKick"_s, 1, 1}, {u"skills.kickingSkills.fieldgoalKick"_s, 1, 1}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.longPass"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 1, 1}, {u"technicalAbility.agility"_s, 100, 90}, {u"technicalAbility.fitness"_s, 100, 85}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 90}, {u"technicalAbility.sprintSpeed"_s, 100, 80}, {u"skills.evasionSkills.fend"_s, 1, 1}, {u"skills.evasionSkills.breakTackle"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.tackleSkills.driveTackle"_s, 1, 1}, {u"skills.tackleSkills.impactTackle"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 100, 90}, {u"technicalAbility.agility"_s, 100, 95}, {u"technicalAbility.fitness"_s, 1, 1}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 95}, {u"technicalAbility.durability"_s, 100, 95}, {u"technicalAbility.sprintSpeed"_s, 100, 90}, {u"skills.evasionSkills.dummyPass"_s, 1, 1}, {u"skills.evasionSkills.sideStep"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.kickingSkills.grubberKick"_s, 1, 1}, {u"skills.kickingSkills.puntKick"_s, 1, 1}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.longPass"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 1, 1}, {u"technicalAbility.agility"_s, 100, 90}, {u"technicalAbility.fitness"_s, 100, 95}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 90}, {u"technicalAbility.sprintSpeed"_s, 100, 85}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}, {u"skills.evasionSkills.fend"_s, 1, 1}, {u"skills.evasionSkills.sideStep"_s, 1, 1}, {u"skills.evasionSkills.breakTackle"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.tackleSkills.driveTackle"_s, 1, 1}, {u"skills.tackleSkills.diveTackle"_s, 1, 1}},
-        {{u"technicalAbility.strength"_s, 1, 1}, {u"technicalAbility.agility"_s, 100, 90}, {u"technicalAbility.fitness"_s, 100, 95}, {u"technicalAbility.acceleration"_s, 1, 1}, {u"technicalAbility.discipline"_s, 100, 90}, {u"technicalAbility.durability"_s, 100, 90}, {u"technicalAbility.sprintSpeed"_s, 100, 85}, {u"skills.passingSkills.basicPass"_s, 1, 1}, {u"skills.passingSkills.offload"_s, 1, 1}, {u"skills.evasionSkills.fend"_s, 1, 1}, {u"skills.evasionSkills.breakTackle"_s, 1, 1}, {u"skills.tackleSkills.tackle"_s, 1, 1}, {u"skills.tackleSkills.driveTackle"_s, 1, 1}},
-    };
-    return terms;
+// The game's own OVR: rll4.exe CPlayerRating with gamedata.mempack defaultdata/skills (see player_rating.h), the
+// stats read through `stat` (any of the player field keys ending in the stat's name).
+int gameRating(int role, const std::function<int(const QString& key)>& stat, const QStringList& keys) {
+    return PlayerRating::rate(PlayerRating::Game::Rll4, role, [&](const char* name) {
+        const QString key = PlayerRating::findKey(keys, name);
+        return key.isEmpty() ? -1 : stat(key);
+    });
 }
 
 template <size_t N>
@@ -461,19 +449,18 @@ int Rll4CareerEditorManager::playerRating(int player) const {
     const qsizetype at = recordAt(u"player"_s, player);
     if (at < 0)
         return 0;
-    const auto& terms = ratingTerms();
     const FieldDef* roleDef = defFor(u"player"_s, u"primaryRole"_s);
     const int role = static_cast<int>(readNum(at + (m_variant ? roleDef->offDemo[0] : roleDef->off[0]), 1, false, false));
-    if (role < 0 || role >= terms.size())
-        return 0;
-    int sum = 0;
-    for (const RatingTerm& t : std::as_const(terms[role])) {
-        const FieldDef* d = defFor(u"player"_s, t.field);
-        if (!d)
-            return 0;
-        sum += static_cast<int>(readNum(at + (m_variant ? d->offDemo[0] : d->off[0]), 1, false, false)) * t.mul / t.div;
-    }
-    return sum / static_cast<int>(terms[role].size());
+    static const QStringList keys = [] {
+        QStringList out;
+        for (const auto& dList = defsFor(u"player"_s); const FieldDef* d : dList)
+            out << QString::fromLatin1(d->key);
+        return out;
+    }();
+    return gameRating(role, [&](const QString& key) {
+        const FieldDef* d = defFor(u"player"_s, key);
+        return d ? static_cast<int>(readNum(at + (m_variant ? d->offDemo[0] : d->off[0]), 1, false, false)) : -1;
+    }, keys);
 }
 
 int Rll4CareerEditorManager::ratingOfId(int id) const {
@@ -643,13 +630,15 @@ int Rll4CareerEditorManager::teamRating(int team) const {
     const qsizetype at = recordAt(u"team"_s, team);
     if (at < 0)
         return 0;
+    // The game's NClubRating::rateClub: the mean of the lineup's players (shown rounded).
     const int count = qMin<int>(17, static_cast<int>(readNum(at + kLineupAmount[m_variant], 2, true, false)));
-    if (count <= 0)
-        return 0;
-    int sum = 0;
-    for (int slot = 0; slot < count; ++slot)
-        sum += ratingOfId(static_cast<int>(readNum(at + kLineups[m_variant] + 4 * slot, 4, true, true)));
-    return sum / 17;
+    QList<int> ratings;
+    for (int slot = 0; slot < count; ++slot) {
+        const int id = static_cast<int>(readNum(at + kLineups[m_variant] + 4 * slot, 4, true, true));
+        if (playerIndexById(id) >= 0 || m_originalIndex.contains(id))
+            ratings << ratingOfId(id);
+    }
+    return PlayerRating::team(ratings);
 }
 
 // =================================================================================================================

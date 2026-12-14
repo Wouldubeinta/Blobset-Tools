@@ -15,7 +15,9 @@
 ///       Settings.ini, games\<game>\<platform>\ (GameInfo.ini, file mapping, mods, mod library, backups,
 ///       extracted files), cli.log
 ///
-/// Portable mode: a file called portable.txt next to the exe keeps everything next to the exe (the old layout).
+/// Portable mode: a file called portable.txt next to the exe keeps everything next to the exe (the old layout). Setup
+/// writes it when you install on another drive than Windows' and keep the data in the install folder (the "Keep my
+/// settings, game profiles and mods in the install folder" option).
 namespace AppPaths {
 
 /// The exe's folder.
@@ -33,8 +35,9 @@ QStringList selectedGameFolders();
 
 /// Call once at startup, before anything reads Settings.ini or the games folder:
 ///   - creates the data folder,
-///   - first run after the move: copies an old portable layout (games folder and Settings.ini next to the exe)
-///     into the data folder, leaving extracted blobsets (games\<game>\<platform>\data-0.blobset.*) behind,
+///   - first run after the move: copies the other layout's games folder and Settings.ini into the data folder,
+///     leaving extracted blobsets (games\<game>\<platform>\data-0.blobset.*) behind: Documents\Blobset Tools ->
+///     the install folder in portable mode, the install folder (an old portable layout) -> Documents otherwise,
 ///   - copies every file of <install>\defaults that the data folder doesn't have yet (new games after an update),
 ///     for the games in GameSelectionInfo.xml only.
 /// Returns what it did, for the Console Log.

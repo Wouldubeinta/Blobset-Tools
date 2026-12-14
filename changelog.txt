@@ -1,3 +1,42 @@
+v2.1.10.85
+
+  New
+  •  Export glTF 2.0 (.glb, for Blender: File > Import > glTF 2.0): every Mesh Viewer (Extract > glTF 2.0) and the
+     3D Appearance Editor (Export glTF..., Rugby League 26 and Rugby League Live 4) write the model as shown -
+     every part with its materials and textures (embedded), both UV sets, vertex colours, the blend shapes as shape
+     keys and the game's rig as the armature (bones with their bind pose and skin weights)
+  •  Flat Lua data (Rugby League 26 and the other V4 games): double click flatluadata.blob.dat or
+     flatluadata.init.blob.luadata and the game's script-config tables are decompiled into the Lua editor. Check
+     (F7) compiles it, and Save to Mods compiles it back and writes the three flatluadata files into the mods folder
+  •  Mesh Viewer: Rugby League Live 2 (and World Cup Edition) morph packs (heads\<player>.morphpack) show the base
+     head and hair they morph, with the player's face and hair (or the creator's sliders) as Morphs sliders
+  •  Mesh Viewer: Rugby League 26 player heads (characters\heads\models\<head>) are shown with their own scanned
+     face textures (characters\heads\textures\<head>_col_*), and the eyelashes with the eyelash strand
+  •  3D Appearance Editor (Rugby League 26): the player wears a team jersey, like RLL4 - the kits of the player's
+     teams, Plain, or any of the game's licensed kits (Kit)
+  •  Installer: installing on another drive than Windows' offers Keep my settings, game profiles, mods and backups
+     in the install folder - Settings.ini and the games folder then live next to Blobset-Tools.exe instead of in
+     Documents (your existing data is moved over the first time it starts, and back if you run setup without it)
+
+  Improved
+  •  Player and team ratings (OVR) are now the games' own, worked out from the game executables and their rating
+     data (gamedata.mempack defaultdata/skills, RLL3's playerrating_config), in the Database, Save and Career
+     Editors:
+       Rugby League 26 - per category (Physicality, Movement, Kicking, Handling, Evasion) the role's weighted stats
+       with its position modifiers, then the role's category weights
+       Rugby 25 - the role's weighted stats over its weighted caps, for all 23 positions
+       Rugby League Live 4 - the stats the role counts over that role's caps
+       Rugby League Live 3 - the role's weights (backs, halves, hooker, forwards) of the 7 main stats
+     A team's rating is the average of its lineup's players (the 13 and the interchange), as the game shows it
+  •  Rugby 25 Database Editor: Team Type, Affiliation and Stadium are drop downs, and so are the players' Primary /
+     Secondary / Tertiary Roles (all 23 union and league positions), Country of Birth, Representative Country,
+     Movement Profile, Temperament, Conversion Style and Photogrammetry Status (Wouldy's R25 lists). State of
+     Origin, City v Country and All Stars aren't shown, as Rugby 25 doesn't use them
+
+  Fixed
+  •  Database Editor: drop downs whose lists depend on the game (Affiliation, roles, countries, ...) could show
+     another game's names, or the first entry instead of the field's value, after a database loaded
+
 v2.1.10.80
 
   New
@@ -53,6 +92,11 @@ v2.1.10.80
      dark
   •  Commentary Editor: Cricket 24's lines weren't saved back in the game's order
   •  Commentary / Dialogue Editors: names with apostrophes and hyphens (o'donnell, south-east)
+  •  Rugby League 26 Save Editor: giving a custom player a real player's head made the game crash when it loaded
+     them. The game only allows those heads for its own players, so Academy players keep the created head (face
+     sliders); a save that already has one gets the created head back when it's saved
+  •  Rugby League 26 Save Editor: players the game had saved with the same ID as another player get the next free
+     IDs when the save is loaded (the status lists them; Save keeps them)
 
 v2.1.10.73
 

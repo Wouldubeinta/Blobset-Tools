@@ -794,10 +794,16 @@ bool MeshFile::parseSkinned(const QByteArray& model, const QByteArray& blendshap
         if (!rec.format.isEmpty() && !formats.contains(rec.format))
             formats.append(rec.format);
         const quint32 first = quint32(pos.size());
+        const qint64 skinStream = vertexData + rec.vertexOffset + qint64(kBaseVertexSize) * rec.vertexCount;
         const qint64 uvStream = vertexData + rec.vertexOffset + qint64(kBaseVertexSize + kSkinBytes) * rec.vertexCount;
         const quint32 uvStride = rec.stride - kBaseVertexSize - kSkinBytes;
         for (quint32 v = 0; v < rec.vertexCount; ++v) {
             const qint64 at = baseVertices + qint64(rec.base + v) * kBaseVertexSize;
+            // Skinning: 5 joint indices (u16, into the rig), their weights (u16) in the .mdat vertex's padding.
+            for (int k = 0; k < 5; ++k)
+                skinJoints.append(in.u16(skinStream + qint64(kSkinBytes) * v + 2 * k));
+            for (const qint64 w : {at + 12, at + 14, at + 28, at + 30, at + 44})
+                skinWeights.append(float(bs.u16(w)) / 65535.0f);
             const QVector3D p(bs.f32(at), bs.f32(at + 4), bs.f32(at + 8));
             if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z()) || p.length() > 1e6f)
                 return failWith(error, u"The skinned model's vertex positions aren't plain floats."_s);
@@ -862,6 +868,7 @@ bool MeshFile::parseSkinned(const QByteArray& model, const QByteArray& blendshap
 
     if (hasColours)
         vertexColours = colours;
+    skinInfluences = 5;
     skinned = true;
     storedNormals = true;
     hasUv = true;
@@ -951,16 +958,21 @@ bool MeshFile::parseSkinnedV16(const QByteArray& model, const QByteArray& blends
     const qint64 vram = vboMainSize;               // Where the vram section starts in `vbo`.
     const qint64 vramSize = vbo.size() - vboMainSize;
 
-    // UV sets in the vertex declaration.
+    // UV sets in the vertex declaration, and the joint indices ("SkinIndex", type 2: u8 each).
     int uvSets = 0;
+    int skinIndices = 0;
     {
         const qint64 decl = in.pointer(0x08);
         const quint32 count = in.u32(decl + 4);
         if (count == 0 || count > 32 || !in.fits(decl + 8, 20 * qint64(count)))
             return failWith(error, u"Unsupported skinned model vertex declaration."_s);
-        for (quint32 k = 0; k < count; ++k)
-            if (in.cString(decl + 8 + 20 * qint64(k), 16) == u"TexCoord"_s)
+        for (quint32 k = 0; k < count; ++k) {
+            const QString element = in.cString(decl + 8 + 20 * qint64(k), 16);
+            if (element == u"TexCoord"_s)
                 ++uvSets;
+            else if (element == u"SkinIndex"_s && in.u16(decl + 8 + 20 * qint64(k) + 16) == 2)
+                skinIndices = in.u16(decl + 8 + 20 * qint64(k) + 18);
+        }
     }
 
     constexpr qint64 kRecordSize = 0x4C;
@@ -1032,6 +1044,9 @@ bool MeshFile::parseSkinnedV16(const QByteArray& model, const QByteArray& blends
         || !bs.fits(baseVertices, baseBytes))
         return failWith(error, u"The .blendshapes.mdat found doesn't belong to this model (vertex count differs)."_s);
     const bool packedNormals = baseSize == 32;   // RLL3
+    // RLL4: the joint indices are the stream before the UVs (u8 each), the weights (u16) in the .mdat vertices'
+    // padding, as RL26's. RLL3 packs its skinning into its 32 byte vertices (not decoded).
+    const bool withSkin = !packedNormals && skinIndices > 0 && skinIndices <= 5;
 
     QList<quint32> lods;
     for (const Record& rec : std::as_const(records))
@@ -1071,6 +1086,16 @@ bool MeshFile::parseSkinnedV16(const QByteArray& model, const QByteArray& blends
             const qint64 uvAt = vram + rec.vertexOffset
                                 + (qint64(rec.stride) - 4 * qint64(uvSets)) * rec.vertexCount
                                 + 4 * qint64(uvSets) * v;   // The UV sets share one stream (set 0 first).
+            if (withSkin) {
+                const qint64 indexAt = vram + rec.vertexOffset
+                                       + (qint64(rec.stride) - 4 * qint64(uvSets) - skinIndices) * rec.vertexCount
+                                       + qint64(skinIndices) * v;
+                const qint64 w[5] = {at + 12, at + 14, at + 28, at + 30, at + 44};
+                for (int k = 0; k < skinIndices; ++k) {
+                    skinJoints.append(vb.fits(indexAt + k, 1) ? quint8(vbo.at(indexAt + k)) : 0);
+                    skinWeights.append(float(bs.u16(w[k])) / 65535.0f);
+                }
+            }
             const float u = uvSets > 0 ? vb.f16(uvAt) : 0.0f, w = uvSets > 0 ? vb.f16(uvAt + 2) : 0.0f;
             uv.append(std::isfinite(u) && std::isfinite(w) ? QVector2D(u, w) : QVector2D());
         }
@@ -1151,6 +1176,11 @@ bool MeshFile::parseSkinnedV16(const QByteArray& model, const QByteArray& blends
     }
 
     skinned = true;
+    skinInfluences = withSkin ? skinIndices : 0;
+    if (!withSkin) {
+        skinJoints.clear();
+        skinWeights.clear();
+    }
     storedNormals = !packedNormals;
     hasUv = uvSets > 0;
     indexSize = records.first().indexSize;

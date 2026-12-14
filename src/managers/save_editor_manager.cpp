@@ -6,6 +6,7 @@
 #include "dds_image_provider.h"
 #include "m3mp_tool_manager.h"
 #include "pa_serial.h"
+#include "player_rating.h"
 #include "bigant_database.h"
 #include "rl26_appearance.h"
 #include "rl26_kit.h"
@@ -18,10 +19,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cstring>
 
 using namespace Qt::StringLiterals;
@@ -35,6 +38,26 @@ constexpr qsizetype kPlayerTable = 0xDE3DC4;
 constexpr qsizetype kPlayerSize = 0x444;
 constexpr int kPlayerMaxCount = 2000;
 constexpr int kAppearanceOffset = 0xA7;   // paCharacterVisualConfig (251 bytes), after PlayerSkills and a u16.
+
+// The appearance's "head" (u16): 0 is the created head (face sliders); anything else is one of the real players'
+// scanned heads (assetmap's tier1head list: the "tier 1" / "tier 2" likenesses). The game keeps those to its own
+// database players: an Academy player can't have one (the Academy locks a real player's appearance as
+// "Tier1Likeness", Copy Appearance refuses them, and its copies of real players are saved with head 0), and a custom
+// player with one crashes the game when it loads them. So the Academy save only gets head 0.
+int headOffset() {
+    static const int offset = [] {
+        PaSerial::Blob blob;
+        if (!blob.parse(Rl26Appearance::blobHeader() + QByteArray(Rl26Appearance::kObjectSize, '\0')))
+            return -1;
+        const PaSerial::Member* m = blob.member(blob.root(), u"head"_s);
+        return m && m->kind == 0xFDED ? int(m->offset) : -1;
+    }();
+    return offset;
+}
+
+QString headKey() {
+    return headOffset() < 0 ? QString() : u"n:%1:2"_s.arg(headOffset());
+}
 // Custom teams: 0x2BAD byte records from 0x2D3A (u16 id 1000, 1001, ... first). An unused slot's id is 0.
 constexpr qsizetype kTeamTable = 0x2D3A;
 constexpr qsizetype kTeamSize = 0x2BAD;
@@ -404,8 +427,50 @@ bool SaveEditorManager::load(const QString& pathOrUrl) {
         text += u" The file's checksum doesn't match (it'll be right once saved)."_s;
     if (m_players.isEmpty() && m_teams.isEmpty())
         text += u" No custom players or teams found: is this AcademyData000.SAV?"_s;
+    text += repairDuplicatePlayerIds();
     setStatus(true, text);
     return true;
+}
+
+// Custom players that share an id (the game has saved some that way: three players 20001). Rosters, lineups and the
+// roster picker name players by id, so only one of them can be told apart; the others get the next free ids (nothing
+// in the save can refer to the extra copies, as an id names only one player). The first keeps the id.
+// Returns the note for the status ("" when every id is unique); the change is unsaved until Save.
+QString SaveEditorManager::repairDuplicatePlayerIds() {
+    QSet<quint32> used;
+    quint32 next = kFirstCustomPlayerId;
+    for (const qsizetype at : std::as_const(m_players)) {
+        const quint32 id = readU32(m_data, at);
+        used.insert(id);
+        next = std::max(next, id + 1);
+    }
+    const auto name = [this](qsizetype at) {
+        const auto text = [this](qsizetype p, int max) {
+            const char* s = m_data.constData() + p;
+            return QString::fromLatin1(s, qsizetype(qstrnlen(s, uint(max)))).trimmed();
+        };
+        return (text(at + 0x0F, 32) + u' ' + text(at + 0x35, 32)).trimmed();
+    };
+    QSet<quint32> seen;
+    QStringList changes;
+    for (const qsizetype at : std::as_const(m_players)) {
+        const quint32 id = readU32(m_data, at);
+        if (!seen.contains(id)) {
+            seen.insert(id);
+            continue;
+        }
+        while (used.contains(next))
+            ++next;
+        qToLittleEndian<quint32>(next, m_data.data() + at);
+        used.insert(next);
+        changes << u"%1 %2 -> %3"_s.arg(name(at)).arg(id).arg(next);
+        ++next;
+    }
+    if (changes.isEmpty())
+        return {};
+    edited();
+    return u" %1 player(s) had the same ID as another player, so only one of them could be told apart; they "
+           "have new IDs now (%2). Save to keep them."_s.arg(changes.size()).arg(changes.join(u", "_s));
 }
 
 void SaveEditorManager::findRecords() {
@@ -804,13 +869,37 @@ QVariantList SaveEditorManager::appearanceFields(int player) const {
     PaSerial::Blob blob;
     if (!blob.parse(Rl26Appearance::blobHeader() + m_data.mid(at + kAppearanceOffset, Rl26Appearance::kObjectSize)))
         return {};
-    return blob.fields(blob.root(), 0);
+    QVariantList fields = blob.fields(blob.root(), 0);
+    // The head: only the created head (see headOffset()), and a real player's head that's already there shown as one
+    // to change.
+    const QString key = headKey();
+    for (QVariant& v : fields) {
+        QVariantMap f = v.toMap();
+        if (key.isEmpty() || f.value(u"key"_s).toString() != key)
+            continue;
+        const int current = f.value(u"value"_s).toInt();
+        QVariantList choices{QVariantMap{{u"name"_s, u"Created player (face sliders)"_s}, {u"value"_s, 0}}};
+        if (current != 0)
+            choices.prepend(QVariantMap{{u"name"_s, u"#%1: a real player's head (the game crashes with it in the Academy)"_s.arg(current)},
+                                        {u"value"_s, current}});
+        f.insert(u"kind"_s, u"choice"_s);
+        f.insert(u"value"_s, current);
+        f.insert(u"choices"_s, choices);
+        v = f;
+        break;
+    }
+    return fields;
 }
 
 bool SaveEditorManager::setAppearanceField(int player, const QString& key, const QVariant& value) {
     const qsizetype at = recordAt(u"player"_s, player);
     if (at < 0)
         return false;
+    if (key == headKey() && value.toInt() != 0) {
+        setStatus(false, u"Academy players can't have a real player's head: the game only allows them for its own players, "
+                          "and crashes when it loads a custom player with one. Use the created head and the face sliders."_s);
+        return false;
+    }
     PaSerial::Blob blob;
     if (!blob.parse(Rl26Appearance::blobHeader() + m_data.mid(at + kAppearanceOffset, Rl26Appearance::kObjectSize))
         || !blob.setField(key, value) || blob.data().size() != Rl26Appearance::kObjectSize)
@@ -824,22 +913,14 @@ int SaveEditorManager::playerRating(int player) const {
     const qsizetype at = recordAt(u"player"_s, player);
     if (at < 0)
         return 0;
-    // The C# editor's names -> the save's fields.
-    static const QHash<QString, QString> alias = {{u"durability"_s, u"injuryTolerance"_s},
-                                                  {u"discipline"_s, u"aggression"_s},
-                                                  {u"grubberKick"_s, u"groundKick"_s}};
-    const auto& terms = Rl26Lists::ratingTerms();
+    // The game's own OVR (rugbyleague1.exe CPlayerRating::ratePlayer, see player_rating.h).
     const int role = readField(m_data, at, *defFor(u"player"_s, u"preferredRolePrimary"_s)).toInt();
-    if (role < 0 || role >= terms.size() || terms[role].isEmpty())
-        return 0;
-    int sum = 0;
-    for (const Rl26Lists::RatingTerm& term : terms[role]) {
-        const FieldDef* d = defFor(u"player"_s, alias.value(term.field, term.field));
-        if (!d)
-            return 0;
-        sum += readField(m_data, at, *d).toInt() * term.mul / term.div;
-    }
-    return sum / static_cast<int>(terms[role].size());
+    return PlayerRating::rate(PlayerRating::Game::Rl26, role, [&](const char* name) {
+        for (const auto cList = PlayerRating::keyCandidates(name); const QString& c : cList)
+            if (const FieldDef* d = defFor(u"player"_s, c))
+                return readField(m_data, at, *d).toInt();
+        return -1;
+    });
 }
 
 // =================================================================================================================
@@ -865,10 +946,6 @@ void SaveEditorManager::loadDatabasePlayers() const {
     if (clubs.read(m3mp.entryDataByPath(u"defaultdata/defaultdata_clubs"_s)).isEmpty())
         for (int r = 0; r < clubs.count(); ++r)
             clubNames.insert(clubs.num(r, u"id"_s, -1), clubs.str(r, u"fullName"_s));
-    static const QHash<QString, QString> alias = {{u"durability"_s, u"injuryTolerance"_s},
-                                                  {u"discipline"_s, u"aggression"_s},
-                                                  {u"grubberKick"_s, u"groundKick"_s}};
-    const auto& terms = Rl26Lists::ratingTerms();
     m_dbPlayers.reserve(players.count());
     for (int r = 0; r < players.count(); ++r) {
         DbPlayer p;
@@ -883,12 +960,12 @@ void SaveEditorManager::loadDatabasePlayers() const {
                               kRoleShort.value(players.num(r, u"preferredRoleTertiary"_s, -1))}.join(u" / "_s);
         p.age = players.num(r, u"age"_s);
         p.club = clubNames.value(players.num(r, u"club"_s, -1));
-        if (p.role >= 0 && p.role < terms.size() && !terms[p.role].isEmpty()) {
-            int sum = 0;
-            for (const Rl26Lists::RatingTerm& t : terms[p.role])
-                sum += players.num(r, alias.value(t.field, t.field)) * t.mul / t.div;
-            p.rating = sum / static_cast<int>(terms[p.role].size());
-        }
+        p.rating = PlayerRating::rate(PlayerRating::Game::Rl26, p.role, [&](const char* name) {
+            for (const auto cList = PlayerRating::keyCandidates(name); const QString& c : cList)
+                if (players.schema().has(c))
+                    return players.num(r, c);
+            return -1;
+        });
         m_dbPlayerIndex.insert(p.id, static_cast<int>(m_dbPlayers.size()));
         m_dbPlayers.append(p);
     }
@@ -1511,6 +1588,22 @@ QString SaveEditorManager::exportDecoded(const QString& pathOrUrl) const {
     return {};
 }
 
+// Players with a real player's head (from an earlier version of the editor, an imported .ply, the Raw Databases)
+// get the created head back before the save is written, so the game can load them (see headOffset()).
+int SaveEditorManager::resetRealPlayerHeads() {
+    if (headOffset() < 0)
+        return 0;
+    int count = 0;
+    for (const qsizetype at : std::as_const(m_players)) {
+        const qsizetype head = at + kAppearanceOffset + headOffset();
+        if (head + 2 <= m_data.size() && readU16(m_data, head) != 0) {
+            qToLittleEndian<quint16>(0, m_data.data() + head);
+            ++count;
+        }
+    }
+    return count;
+}
+
 bool SaveEditorManager::writeTo(const QString& path) {
     const QByteArray bytes = Rl26Save::encode(m_data, m_version, m_sizeBias);
     // Check it reads back as written before replacing anything.
@@ -1543,6 +1636,10 @@ bool SaveEditorManager::save() {
         }
         m_backedUp = true;
     }
+    const int heads = resetRealPlayerHeads();
+    if (heads > 0)
+        backupNote += u" %1 player(s) had a real player's head, which crashes the game in the Academy: they have the "
+                      "created head again."_s.arg(heads);
     if (!writeTo(m_path))
         return false;
     m_checksumOk = true;
@@ -1557,6 +1654,7 @@ bool SaveEditorManager::saveAs(const QString& pathOrUrl) {
     if (!m_loaded)
         return false;
     const QString path = QDir::toNativeSeparators(localPath(pathOrUrl));
+    const int heads = resetRealPlayerHeads();
     if (!writeTo(path))
         return false;
     m_path = path;
@@ -1565,7 +1663,9 @@ bool SaveEditorManager::saveAs(const QString& pathOrUrl) {
     m_unsaved = false;
     emit unsavedChangesChanged();
     emit loadedChanged();
-    setStatus(true, u"Saved as %1."_s.arg(path));
+    setStatus(true, heads > 0 ? u"Saved as %1. %2 player(s) had a real player's head, which crashes the game in the Academy: "
+                                "they have the created head again."_s.arg(path).arg(heads)
+                              : u"Saved as %1."_s.arg(path));
     return true;
 }
 

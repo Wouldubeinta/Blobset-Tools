@@ -191,6 +191,19 @@ QByteArray firstMemPackFile(const QByteArray& data, int version) {
     return payload.mid(offset, size);
 }
 
+// Rugby League Live 2's player creator sliders (intermediate-lua/data/creator.lua): the head's blend shapes are
+// "head_<slider>" (heads\\tier2.morphpack), a hair style's "<style>hair_<slider>" (heads\\long_01.morphpack).
+constexpr const char* kCreatorSliders[] = {
+    "base1", "base2", "base3", "base4", "browangle", "browheight_down", "browheight_up", "browprotrusion",
+    "browseperation", "cheekboneheight_down", "cheekboneheight_up", "cheekboneprotrusion", "cheekvolume", "chinheight",
+    "chinposition", "chinprotrusion", "chinwidth", "earangle_left", "earangle_right", "earheight", "earsize_left",
+    "earsize_right", "eyeangle", "eyebrowdroop", "eyedepth", "eyeheight_left", "eyeheight_right", "eyeseperation1",
+    "eyewidth", "foreheadheight", "foreheadshape", "foreheadwidth", "glabellaprotrusion", "headsize", "headwidth",
+    "jawheight", "jawshape", "jawwidth", "jowl", "lipfullness_bottom", "lipfullness_top", "masseterheight",
+    "masseterwidth", "mouthcorner_left", "mouthcorner_right", "mouthdepth", "mouthheight", "mouthoverbite", "mouthshape",
+    "mouthwidth", "nosebreak", "nosebridgeprotrusion", "nosebridgewidth", "noselength", "noseprotrusion",
+    "nosetipangle", "nosetipwidth", "nosewidth", "nostrilwidth"};
+
 } // namespace
 
 MeshToolManager::MeshToolManager(QObject* parent) : QObject(parent), m_geometry(new MeshGeometry()) {
@@ -239,6 +252,11 @@ void MeshToolManager::loadMeshFromBlobset(const QString& hexHash, const QString&
     ++m_loadId;   // Textures still loading for the previous mesh stop and are dropped.
     m_currentLoad->store(m_loadId);
     clearParts();
+    m_morphBase.clear();
+    m_morphNames.clear();
+    m_morphWeights.clear();
+    m_morphDefaults.clear();
+    emit morphsChanged();
 
     const auto finish = [this](bool ok, const QString& message) {
         emit meshChanged();
@@ -266,9 +284,11 @@ void MeshToolManager::loadMeshFromBlobset(const QString& hexHash, const QString&
     if (const QByteArray inner = firstMemPackFile(m_raw, orchestrator->blobsetVersion()); MeshFile::isPssg(inner))
         m_raw = inner;
 
-    QString error;
+    QString error, note;
     bool parsed = false;
-    if (MeshFile::isPssg(m_raw)) {
+    if (MeshFile::isMorphPack(m_raw)) {
+        parsed = loadMorphPack(&error, &note);
+    } else if (MeshFile::isPssg(m_raw)) {
         parsed = m_mesh.parsePssg(m_raw, &error);
     } else if (MeshFile::isSkinnedModel(m_raw)) {
         // RL26 skinned model: the positions come from its .blendshapes.mdat.
@@ -294,8 +314,172 @@ void MeshToolManager::loadMeshFromBlobset(const QString& hexHash, const QString&
     m_loaded = true;
     m_geometry->setMesh(m_mesh);
     setParts({{-1, {}}}, {}, {}, m_mesh);   // Untextured until the textures are in.
-    finish(true, infoLine());
+    finish(true, note.isEmpty() ? infoLine() : infoLine() + u"  |  "_s + note);
+    emit morphsChanged();
     loadTextures();
+}
+
+bool MeshToolManager::loadMorphPack(QString* error, QString* note) {
+    const AppOrchestrator* orchestrator = AppOrchestrator::instance();
+    QList<MeshFile::MorphTarget> targets = MeshFile::parseMorphPack(m_raw, error);
+    if (targets.isEmpty() || !orchestrator)
+        return false;
+
+    // "heads/aglenn.morphpack.meshpack": the folder ("heads", or "heads_lod0" for the full detail heads) and the
+    // pack's name (a player, a hair style like "long_01", or "tier2" for the creator's sliders).
+    QString path = m_sourceName.toLower();
+    path.replace(u'\\', u'/');
+    const qsizetype slash = path.lastIndexOf(u'/');
+    QString name = path.mid(slash + 1);
+    const qsizetype dot = name.indexOf(u".morphpack"_s);
+    name = dot > 0 ? name.left(dot) : QString();
+    // Not named yet ("model\\mesh_packs\\N.meshpack"): the head's morphs still find heads\\head_base_mesh.
+    const QString folder = slash >= 0 && !name.isEmpty() ? path.left(slash) : u"heads"_s;
+
+    // The morphs' names from their hashes: MurmurHash2 of "<morph>.morph", like the blobset's names.
+    const int version = orchestrator->blobsetVersion();
+    const int platform = orchestrator->platform();
+    const bool bigEndian = platform != int(CoreDefs::Platforms::Windows);
+    QHash<quint32, QString> known;
+    const auto addName = [&](const QString& morph) {
+        known.insert(BlobsetHash::murmur2((morph + u".morph"_s).toStdString(), 0xDEADBEEFu, bigEndian), morph);
+    };
+    const QString ownFace = name.isEmpty() ? QString() : u"head_"_s + name;
+    const QString ownHair = name.isEmpty() ? QString() : name + u"hair_"_s + name;
+    if (!name.isEmpty()) {
+        addName(ownFace);
+        addName(ownHair);
+    }
+    for (const char* slider : kCreatorSliders) {
+        addName(u"head_"_s + QLatin1String(slider));
+        if (!name.isEmpty())
+            addName(name + u"hair_"_s + QLatin1String(slider));
+    }
+    for (MeshFile::MorphTarget& target : targets)
+        target.name = known.value(target.hash, target.name);
+
+    // The base models: the head when a morph moves "headMesh_*", the pack's hair ("<name>hair_base_mesh") when
+    // one moves anything else.
+    bool head = false, hair = false;
+    for (const MeshFile::MorphTarget& target : std::as_const(targets))
+        for (const MeshFile::MorphTarget::Mesh& mesh : target.meshes)
+            (mesh.name.contains(u"headmesh"_s, Qt::CaseInsensitive) ? head : hair) = true;
+    QStringList models;
+    if (head)
+        models << folder + u"/head_base_mesh.model.m3mp"_s;
+    if (hair && !name.isEmpty())
+        models << folder + u"/"_s + name + u"hair_base_mesh.model.m3mp"_s;
+    if (models.isEmpty()) {
+        if (error)
+            *error = u"This morph pack has no name yet, so the hair it morphs can't be found: run Options > Resolve "
+                     "File Names (it names \"heads\\<player>.morphpack\")."_s;
+        return false;
+    }
+    const auto entryFor = [&](const QString& file, BlobsetEntry& entry) {
+        return BlobsetEntryRegistry::findEntry(
+            BlobsetEntryRegistry::makeKey(BlobsetHash::hashForFile(version, file, platform, QString())), entry);
+    };
+    // The face's colour texture is the player's own, picked at run time ("heads/textures/aglenn_col").
+    BlobsetEntry faceEntry;
+    const QString face = u"heads/textures/"_s + name + u"_col"_s;
+    const bool hasFace = !name.isEmpty() && entryFor(face + u".dds"_s, faceEntry);
+
+    MeshFile combined;
+    QStringList missing;
+    for (const QString& model : std::as_const(models)) {
+        BlobsetEntry entry;
+        if (!entryFor(model, entry)) {
+            missing << model;
+            continue;
+        }
+        MeshFile part;
+        try {
+            qint64 mainSize = -1;
+            const QByteArray data = BlobsetAssetReader::read(entry, orchestrator->assetLocation(), version, platform,
+                                                             &mainSize, true);
+            const QByteArray scene = firstMemPackFile(data, version);
+            if (!MeshFile::isPssg(scene) || !part.parsePssg(scene, nullptr, &targets)) {
+                missing << model;
+                continue;
+            }
+        } catch (const std::exception&) {
+            missing << model;
+            continue;
+        }
+        if (hasFace)
+            for (MeshFile::Material& material : part.pssgMaterials)
+                if (material.shader.contains(u"as2_face"_s) && material.map(u"col_map"_s).isEmpty())
+                    material.maps.append(qMakePair(u"col_map"_s, face));
+        combined.appendMesh(part);
+    }
+    if (combined.vertexCount == 0) {
+        if (error)
+            *error = u"The model(s) this morph pack morphs couldn't be read from the loaded blobset: "_s
+                     + QString(missing.join(u", "_s)).replace(u'/', u'\\');
+        return false;
+    }
+    combined.formatName = u"Morph pack"_s;
+    m_mesh = combined;
+
+    // The morphs that found their mesh, in the pack's order. The player's own face and hair start at 1.
+    m_morphBase = m_mesh.displayVertices;
+    for (const MeshFile::MorphTarget& target : std::as_const(targets))
+        if (m_mesh.morphs.contains(target.name) && !m_morphNames.contains(target.name))
+            m_morphNames.append(target.name);
+    for (const QString& own : {ownFace, ownHair})
+        if (!own.isEmpty() && m_mesh.morphs.contains(own))
+            m_morphDefaults.insert(own, 1.0f);
+    m_morphWeights = m_morphDefaults;
+    m_mesh.displayVertices = m_mesh.morphedVertices(m_morphWeights);
+    if (!missing.isEmpty() && note)
+        *note = u"Not found: "_s + QString(missing.join(u", "_s)).replace(u'/', u'\\');
+    return true;
+}
+
+QVariantList MeshToolManager::morphs() const {
+    QVariantList out;
+    for (const QString& name : m_morphNames) {
+        // "head_jawwidth" -> "Head: jawwidth", "aglennhair_aglenn" -> "Hair: aglenn".
+        QString label = name;
+        if (name.startsWith(u"head_"_s))
+            label = u"Head: "_s + name.mid(5);
+        else if (const qsizetype hair = name.indexOf(u"hair_"_s); hair > 0)
+            label = u"Hair: "_s + name.mid(hair + 5);
+        out.append(QVariantMap{{u"name"_s, name}, {u"label"_s, label},
+                               {u"weight"_s, double(m_morphWeights.value(name, 0.0f))}});
+    }
+    return out;
+}
+
+void MeshToolManager::setMorphWeight(const QString& name, double weight) {
+    if (!m_loaded || !m_morphNames.contains(name))
+        return;
+    const float w = float(std::clamp(weight, 0.0, 1.0));
+    if (qFuzzyCompare(m_morphWeights.value(name, 0.0f) + 1.0f, w + 1.0f))
+        return;
+    m_morphWeights.insert(name, w);
+    applyMorphs();
+}
+
+void MeshToolManager::resetMorphs() {
+    if (!m_loaded || m_morphNames.isEmpty())
+        return;
+    m_morphWeights = m_morphDefaults;
+    applyMorphs();
+    emit morphsChanged();
+}
+
+void MeshToolManager::applyMorphs() {
+    m_mesh.displayVertices = m_morphBase;
+    m_mesh.displayVertices = m_mesh.morphedVertices(m_morphWeights);
+    m_geometry->setMesh(m_mesh);
+    const QByteArray vertices = MeshGeometry::quick3DVertices(m_mesh);
+    QByteArray decals;
+    for (qsizetype i = 0; i < m_partGeometries.size() && i < m_partInfo.size(); ++i) {
+        if (m_partInfo.at(i).decal && decals.isEmpty())
+            decals = MeshGeometry::decalVertices(m_mesh);
+        m_partGeometries.at(i)->setPart(m_mesh, m_partInfo.at(i).decal ? decals : vertices, m_partInfo.at(i).submeshes);
+    }
 }
 
 void MeshToolManager::setParts(const QMap<int, QList<int>>& groups, const QStringList& files,
@@ -303,6 +487,7 @@ void MeshToolManager::setParts(const QMap<int, QList<int>>& groups, const QStrin
     // The models showing the old parts go when QML sees the new list; their geometries after that.
     const QList<MeshGeometry*> old = m_partGeometries;
     m_partGeometries.clear();
+    m_partInfo.clear();
     QVariantList parts;
     const QByteArray vertices = MeshGeometry::quick3DVertices(mesh);
     for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
@@ -314,6 +499,7 @@ void MeshToolManager::setParts(const QMap<int, QList<int>>& groups, const QStrin
         geometry->setParent(this);
         geometry->setPart(mesh, vertices, submeshes);
         m_partGeometries.append(geometry);
+        m_partInfo.append({submeshes, false});
         const QString file = it.key() >= 0 ? files.value(it.key()) : QString();
         parts.append(QVariantMap{{u"geometry"_s, QVariant::fromValue(geometry)},
                                  {u"texture"_s, file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString()},
@@ -335,6 +521,7 @@ void MeshToolManager::setParts(const QMap<int, QList<int>>& groups, const QStrin
         geometry->setParent(this);
         geometry->setPart(mesh, decalLayer, it.value());
         m_partGeometries.append(geometry);
+        m_partInfo.append({it.value(), true});
         parts.append(QVariantMap{{u"geometry"_s, QVariant::fromValue(geometry)},
                                  {u"texture"_s, QUrl::fromLocalFile(decal).toString()},
                                  {u"transparent"_s, true},
@@ -353,6 +540,7 @@ void MeshToolManager::clearParts() {
     for (MeshGeometry* geometry : std::as_const(m_partGeometries))
         geometry->deleteLater();   // QML may still hold them until it sees the new parts.
     m_partGeometries.clear();
+    m_partInfo.clear();
     setTextureProgress(false, 0, QString());
 }
 
@@ -412,6 +600,9 @@ void MeshToolManager::loadTextures() {
                 for (qsizetype s = 0; s < mesh.submeshes.size(); ++s)
                     groups[look.submeshMaterial.value(s, -1)].append(int(s));
                 self->setParts(groups, look.files, look.transparent, mesh, look.decalFiles);
+                // A morph pack's sliders may have moved while the textures loaded (`mesh` is the look at load).
+                if (!self->m_morphNames.isEmpty())
+                    self->applyMorphs();
             }
             self->m_textureInfo = look.found == 0 && look.missing.isEmpty()
                                       ? u"No textures (no material found)"_s
@@ -440,10 +631,14 @@ void MeshToolManager::extract(const QString& outDirPath, const QString& format) 
         return;
     }
 
-    const bool asObj = format.compare(u"obj"_s, Qt::CaseInsensitive) == 0;
+    const bool asGltf = format.compare(u"gltf"_s, Qt::CaseInsensitive) == 0;
+    const bool asObj = asGltf || format.compare(u"obj"_s, Qt::CaseInsensitive) == 0;   // Both: a model + textures.
     QString baseName = QFileInfo(m_sourceName).completeBaseName();
     if (baseName.endsWith(u".model"_s, Qt::CaseInsensitive) && m_mesh.formatName == u"PSSG"_s)
         baseName.chop(6);   // "stadium_t1.model.m3mp" -> stadium_t1.pssg / .obj
+    const bool morphPack = m_mesh.formatName == u"Morph pack"_s;
+    if (morphPack && baseName.endsWith(u".morphpack"_s, Qt::CaseInsensitive))
+        baseName.chop(10);  // "aglenn.morphpack.meshpack" -> aglenn.morphpack / aglenn.obj (head and hair as shown)
     if (asObj && baseName.endsWith(u".model"_s, Qt::CaseInsensitive))
         baseName.chop(6);   // "ball.model.mesh" -> ball.obj, ball.mtl, ball_textures.
     if (asObj && baseName.endsWith(u".modelcomponent"_s, Qt::CaseInsensitive))
@@ -452,29 +647,36 @@ void MeshToolManager::extract(const QString& outDirPath, const QString& format) 
         baseName = u"mesh"_s;
 
     if (asObj) {
-        // OBJ + MTL + textures: finding the textures can read many texture packs, so it runs in the background.
+        // OBJ + MTL + textures, or glTF: finding the textures can read many texture packs, so it runs in the
+        // background.
         if (m_busy)
             return;
         const MeshTextureExport::Context context = MeshTextureExport::currentContext();
-        const MeshFile mesh = m_mesh;
+        MeshFile mesh = m_mesh;
+        // glTF: a morph pack's sliders become shape keys at their weights, on the unmorphed mesh.
+        const QHash<QString, float> weights = asGltf ? m_morphWeights : QHash<QString, float>();
+        if (asGltf && !m_morphBase.isEmpty() && m_morphBase.size() == mesh.displayVertices.size())
+            mesh.displayVertices = m_morphBase;
         const QString source = m_sourceName;
+        const QString kind = asGltf ? u"glTF"_s : u"OBJ"_s;
         m_busy = true;
         emit busyChanged();
-        setStatus(true, u"Exporting %1.obj with its textures..."_s.arg(baseName));
+        setStatus(true, u"Exporting %1.%2 with its textures..."_s.arg(baseName, asGltf ? u"glb"_s : u"obj"_s));
         const QPointer<MeshToolManager> self(this);
-        m_export = QtConcurrent::run([self, mesh, source, outDir, baseName, context]() {
+        m_export = QtConcurrent::run([self, mesh, source, outDir, baseName, context, asGltf, weights, kind]() {
             const auto lastPercent = std::make_shared<std::atomic<int>>(-1);
-            const MeshTextureExport::Progress progress = [self, lastPercent](double fraction, const QString& stage) {
+            const MeshTextureExport::Progress progress = [self, lastPercent, kind](double fraction, const QString& stage) {
                 const int percent = int(std::clamp(fraction, 0.0, 1.0) * 100);
                 if (lastPercent->exchange(percent) == percent)
                     return;
-                QMetaObject::invokeMethod(qApp, [self, percent, stage]() {
+                QMetaObject::invokeMethod(qApp, [self, percent, stage, kind]() {
                     if (self && self->m_busy)
-                        self->setStatus(true, u"Exporting the OBJ: %1 (%2%)"_s.arg(stage).arg(percent));
+                        self->setStatus(true, u"Exporting the %1: %2 (%3%)"_s.arg(kind, stage).arg(percent));
                 }, Qt::QueuedConnection);
             };
             const MeshTextureExport::Result result =
-                MeshTextureExport::exportObj(mesh, source, outDir, baseName, context, progress);
+                asGltf ? MeshTextureExport::exportGltf(mesh, source, outDir, baseName, context, weights, progress)
+                       : MeshTextureExport::exportObj(mesh, source, outDir, baseName, context, progress);
             QMetaObject::invokeMethod(qApp, [self, result]() {
                 if (!self)
                     return;
@@ -489,9 +691,10 @@ void MeshToolManager::extract(const QString& outDirPath, const QString& format) 
     }
 
     // The original file: skinned models keep their extension (their .blendshapes.mdat is a file of its own).
-    const QString path = QDir(outDir).filePath(baseName + (m_mesh.formatName == u"PSSG"_s ? u".pssg"_s
-                                                           : m_mesh.skinned               ? u".mdl"_s
-                                                                                          : u".mesh"_s));
+    const QString path = QDir(outDir).filePath(baseName + (morphPack                          ? u".morphpack"_s
+                                                           : m_mesh.formatName == u"PSSG"_s ? u".pssg"_s
+                                                           : m_mesh.skinned                 ? u".mdl"_s
+                                                                                            : u".mesh"_s));
     const QByteArray& data = m_raw;
 
     QSaveFile out(path);

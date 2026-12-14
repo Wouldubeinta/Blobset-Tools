@@ -2,6 +2,7 @@
 #include "database_manager.h"
 #include "commentary_editor_manager.h"
 #include "dialogue_editor_manager.h"
+#include "flat_lua_manager.h"
 #include <exception>
 
 #include "app_paths.h"
@@ -2221,7 +2222,7 @@ void AppOrchestrator::requestAssetInfo(const QString& hexHash, const QString& wo
 void AppOrchestrator::openWorkspaceFileByHash(const QString& hexHash, const QString& fileExtension,
                                               const QString& displayName)
 {
-    enum class Viewer { Dds, Txpk, M3mp, Mesh, Bnk, Fmod, Str, Bsb, Commentary, Dialogue, Hex };
+    enum class Viewer { Dds, Txpk, M3mp, Mesh, Bnk, Fmod, Str, Bsb, Commentary, Dialogue, FlatLua, Hex };
 
     static const QHash<QString, Viewer> viewers = {
                                                     { u"dds"_s,  Viewer::Dds  },
@@ -2230,6 +2231,7 @@ void AppOrchestrator::openWorkspaceFileByHash(const QString& hexHash, const QStr
                                                     { u"mesh"_s, Viewer::Mesh },
                                                     { u"mdl"_s,  Viewer::Mesh },   // RL26 skinned models
                                                     { u"pssg"_s, Viewer::Mesh },   // RLL2 / AFL Live scenes
+                                                    { u"meshpack"_s, Viewer::Mesh },   // RLL2's head / hair morph packs
                                                     { u"bnk"_s,  Viewer::Bnk  },
                                                     { u"bank"_s, Viewer::Fmod },
                                                     { u"fsb"_s,  Viewer::Fmod },
@@ -2251,6 +2253,10 @@ void AppOrchestrator::openWorkspaceFileByHash(const QString& hexHash, const QStr
     // RL26 / Rugby 25's sound\dialogue.mempack.m3mp: the commentary's name lists.
     else if (DialogueEditorManager::isDialogueHash(hash))
         viewer = Viewer::Dialogue;
+    // The V4 games' flat Lua data (flatluadata.blob.dat / .init.blob.luadata): the script-config tables, in the
+    // Lua editor.
+    else if (FlatLuaManager::isFlatLuaHash(hash))
+        viewer = Viewer::FlatLua;
     // Rugby League Live 2 / AFL Live models: a mem pack holding the model's PSSG (stadiums, props, heads).
     else if (viewer == Viewer::M3mp && displayName.endsWith(u".model.m3mp"_s, Qt::CaseInsensitive))
         viewer = Viewer::Mesh;
@@ -2301,6 +2307,9 @@ void AppOrchestrator::openWorkspaceFileByHash(const QString& hexHash, const QStr
         break;
     case Viewer::Dialogue:
         emit viewChanged(base + u"DialogueEditor.qml"_s);   // It loads the M3MP itself.
+        break;
+    case Viewer::FlatLua:
+        emit viewChanged(base + u"FlatLuaEditor.qml"_s);    // It loads the files itself.
         break;
     case Viewer::Hex: {
         if (found == viewers.constEnd())

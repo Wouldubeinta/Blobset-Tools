@@ -57,7 +57,7 @@ QImage scaledStraight(const QImage& img, int w, int h) {
 
 // The creator blend modes the layers use (TextureLayer::blend), as an enum for the per-pixel loops.
 enum class Blend { Other, Copy, CopyRgb, CopySkinMat, Overlay, OverlayMat, AlphaWeighted, Weighted, MultiplyAlpha,
-                   Multiply, AdditiveAlpha, Subtract, Hair, TwoTint, CopyHairCap, FourTint };
+                   Multiply, AdditiveAlpha, Subtract, Hair, TwoTint, CopyHairCap, FourTint, ThreeTintLayer };
 
 Blend blendOf(const QString& name) {
     static const QHash<QString, Blend> modes = {
@@ -67,7 +67,8 @@ Blend blendOf(const QString& name) {
         {u"creator_weighted"_s, Blend::Weighted}, {u"creator_multiplyalpha"_s, Blend::MultiplyAlpha},
         {u"creator_multiply"_s, Blend::Multiply}, {u"creator_additivealpha"_s, Blend::AdditiveAlpha},
         {u"creator_subtract"_s, Blend::Subtract}, {u"creator_hair"_s, Blend::Hair}, {u"creator_twotint"_s, Blend::TwoTint},
-        {u"creator_copy_haircap"_s, Blend::CopyHairCap}, {u"creator_fourtint"_s, Blend::FourTint}};
+        {u"creator_copy_haircap"_s, Blend::CopyHairCap}, {u"creator_fourtint"_s, Blend::FourTint},
+        {u"creator_threetint_layer"_s, Blend::ThreeTintLayer}, {u"creator_overlay_uniform_mat"_s, Blend::OverlayMat}};
     return modes.value(name, Blend::Other);
 }
 
@@ -265,6 +266,18 @@ Canvas layered(const QList<Rl26Character::TextureLayer>& layers, Purpose purpose
                         d[0] = cr / 255.f;
                         d[1] = cg / 255.f;
                         d[2] = cb / 255.f;
+                        break;
+                    }
+                    [[fallthrough]];
+                case Blend::ThreeTintLayer:
+                    if (mode == Blend::ThreeTintLayer && tintCount > 0) {
+                        // A custom kit's pattern / collar: tints 1 - 3 drawn over where its R, G and B masks are.
+                        const float m[3] = {r * a, g * a, b * a};
+                        for (int i = 0; i < 3 && i < tintCount; ++i) {
+                            d[0] += (tints[i][0] / 255.f - d[0]) * m[i];
+                            d[1] += (tints[i][1] / 255.f - d[1]) * m[i];
+                            d[2] += (tints[i][2] / 255.f - d[2]) * m[i];
+                        }
                         break;
                     }
                     [[fallthrough]];

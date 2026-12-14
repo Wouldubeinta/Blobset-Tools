@@ -208,6 +208,8 @@ private:
     void edited();
     void setStatus(bool ok, const QString& text);
     bool writeTo(const QString& path);
+    int resetRealPlayerHeads();
+    QString repairDuplicatePlayerIds();
     QString rawGet(const QString& kind, int index, const QString& key) const;
     bool rawSet(const QString& kind, int index, const QString& key, const QString& text, QString* error);
     bool m_rawBatch = false;

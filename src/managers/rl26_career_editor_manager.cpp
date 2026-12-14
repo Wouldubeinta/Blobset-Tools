@@ -16,6 +16,7 @@
 #include "career_match_stats.h"
 #include "dds_image_provider.h"
 #include "m3mp_tool_manager.h"
+#include "player_rating.h"
 #include "rl26_lists.h"
 #include "rl26_save.h"
 #include "rl26_user_content.h"
@@ -756,37 +757,38 @@ int Rl26CareerEditorManager::playerRating(int player) const {
     const qsizetype at = playerAt(player);
     if (at < 0)
         return 0;
-    static const QHash<QString, QString> alias = {{u"durability"_s, u"injuryTolerance"_s}, {u"discipline"_s, u"aggression"_s},
-                                                  {u"grubberKick"_s, u"groundKick"_s}};
-    const auto& terms = Rl26Lists::ratingTerms();
+    // The game's own OVR (rugbyleague1.exe CPlayerRating::ratePlayer, see player_rating.h).
     const FieldDef* roleDef = playerDef(u"preferredRolePrimary"_s);
     const int role = roleDef ? fieldValue(at, *roleDef).toInt() : -1;
-    if (role < 0 || role >= terms.size() || terms[role].isEmpty())
-        return 0;
-    int sum = 0;
-    for (const Rl26Lists::RatingTerm& term : std::as_const(terms[role])) {
-        const FieldDef* d = playerDef(alias.value(term.field, term.field));
-        if (!d)
-            return 0;
-        sum += fieldValue(at, *d).toInt() * term.mul / term.div;
-    }
-    return sum / int(terms[role].size());
+    return PlayerRating::rate(PlayerRating::Game::Rl26, role, [&](const char* name) {
+        for (const auto cList = PlayerRating::keyCandidates(name); const QString& c : cList)
+            if (const FieldDef* d = playerDef(c))
+                return fieldValue(at, *d).toInt();
+        return -1;
+    });
 }
 
 int Rl26CareerEditorManager::teamRating(int team) const {
-    const QList<int> ids = rosterIds(team);
+    // The game's NClubRating::RateClubCareer: the mean of the first lineup's players (shown rounded); the best 17 of
+    // the squad when the club has no lineup.
     QList<int> ratings;
-    for (int id : std::as_const(ids))
-        if (const int p = m_playerById.value(id, -1); p >= 0)
-            ratings << playerRating(p);
-    std::sort(ratings.begin(), ratings.end(), std::greater<int>());
-    ratings = ratings.mid(0, 17);
-    if (ratings.isEmpty())
-        return 0;
-    int sum = 0;
-    for (int r : std::as_const(ratings))
-        sum += r;
-    return sum / int(ratings.size());
+    const Ref l = lineupRef(team, 0);
+    const Ref ids = l.ok() ? resolve(l, u"@c179eadf"_s) : Ref{};
+    if (ids.ok()) {
+        const int count = qMin(int(readInt(resolve(l, u"m_playersCount"_s).at, 2)), ids.count);
+        for (int i = 0; i < count; ++i)
+            if (const int p = m_playerById.value(int(readInt(ids.at + 4 * i, 4)), -1); p >= 0)
+                ratings << playerRating(p);
+    }
+    if (ratings.isEmpty()) {
+        const QList<int> squad = rosterIds(team);
+        for (int id : std::as_const(squad))
+            if (const int p = m_playerById.value(id, -1); p >= 0)
+                ratings << playerRating(p);
+        std::sort(ratings.begin(), ratings.end(), std::greater<int>());
+        ratings = ratings.mid(0, 17);
+    }
+    return PlayerRating::team(ratings);
 }
 
 QVariantList Rl26CareerEditorManager::playerRows(const QString& filter) const {
@@ -1752,6 +1754,44 @@ QVariantList Rl26CareerEditorManager::jerseyFields(int team, int uniform) const 
                       : key.startsWith(u"number"_s) || key.startsWith(u"name"_s) || key.startsWith(u"playerName"_s) ? u"Numbers & Names"_s
                       : u"Jersey"_s;
         v = m;
+    }
+    return out;
+}
+
+QVariantList Rl26CareerEditorManager::playerKits(int player) const {
+    QVariantList out;
+    const int id = playerId(player);
+    if (id <= 0)
+        return out;
+    for (int t = 0; t < teamCount(); ++t) {
+        if (!rosterIds(t).contains(id))
+            continue;
+        const QString team = clubName(clubId(t));
+        for (const QVariant& u : jerseys(t).value(u"uniforms"_s).toList()) {
+            const QVariantMap uniform = u.toMap();
+            if (uniform.value(u"hidden"_s).toBool())
+                continue;
+            const int index = uniform.value(u"index"_s).toInt();
+            QVariantMap options;   // The kit options, a colour as its _r / _g / _b.
+            for (const QVariant& f : jerseyFields(t, index)) {
+                const QVariantMap m = f.toMap();
+                const QString name = m.value(u"name"_s).toString();
+                if (!name.startsWith(u"uniform"_s))
+                    continue;
+                if (m.value(u"kind"_s).toString() == u"colour"_s) {
+                    const uint rgb = m.value(u"value"_s).toString().mid(1, 6).toUInt(nullptr, 16);
+                    options.insert(name + u"_r"_s, int((rgb >> 16) & 0xFF));
+                    options.insert(name + u"_g"_s, int((rgb >> 8) & 0xFF));
+                    options.insert(name + u"_b"_s, int(rgb & 0xFF));
+                } else {
+                    options.insert(name, m.value(u"value"_s).toDouble());
+                }
+            }
+            if (options.contains(u"uniformTop"_s))
+                out << QVariantMap{{u"team"_s, t}, {u"uniform"_s, index},
+                                   {u"name"_s, u"%1 - %2"_s.arg(team, uniform.value(u"name"_s).toString())},
+                                   {u"options"_s, options}};
+        }
     }
     return out;
 }

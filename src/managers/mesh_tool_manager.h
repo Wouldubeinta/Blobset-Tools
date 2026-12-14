@@ -67,6 +67,9 @@ class MeshToolManager : public QObject {
     Q_PROPERTY(bool texturesLoading READ texturesLoading NOTIFY textureProgressChanged)
     Q_PROPERTY(double textureProgress READ textureProgress NOTIFY textureProgressChanged)
     Q_PROPERTY(QString textureStage READ textureStage NOTIFY textureProgressChanged)
+    // A morph pack's blend shapes (Rugby League Live 2's heads and hair): { name, label, weight 0 - 1 }, empty for
+    // other meshes.
+    Q_PROPERTY(QVariantList morphs READ morphs NOTIFY morphsChanged)
 
 public:
     explicit MeshToolManager(QObject* parent = nullptr);
@@ -93,6 +96,7 @@ public:
     bool texturesLoading() const { return m_texturesLoading; }
     double textureProgress() const { return m_textureProgress; }
     QString textureStage() const { return m_textureStage; }
+    QVariantList morphs() const;
 
     /// Loads the mesh registered under that path hash. displayName (the workspace path) names extracted files.
     Q_INVOKABLE void loadMeshFromBlobset(const QString& hexHash, const QString& displayName = QString());
@@ -102,15 +106,26 @@ public:
     /// background (busy); the status says what was written.
     Q_INVOKABLE void extract(const QString& outDirPath, const QString& format);
 
+    /// A morph pack's blend shape weight (0 - 1); the shown mesh (and an OBJ extracted after) follows it.
+    Q_INVOKABLE void setMorphWeight(const QString& name, double weight);
+    /// Back to the pack's own look: the player's face and hair morphs at 1, the creator's sliders at 0.
+    Q_INVOKABLE void resetMorphs();
+
 signals:
     void meshChanged();
     void statusChanged();
     void busyChanged();
     void partsChanged();
     void textureProgressChanged();
+    void morphsChanged();
 
 private:
     void setStatus(bool ok, const QString& message);
+    // Rugby League Live 2's morph packs: the base head / hair they morph, with the pack's blend shapes.
+    // `note`: what was left out (a base model that isn't there).
+    bool loadMorphPack(QString* error, QString* note);
+    // Puts the morph weights into the shown vertices (the parts' geometries are updated in place).
+    void applyMorphs();
 
     MeshGeometry* m_geometry = nullptr;
     MeshFile m_mesh;
@@ -139,6 +154,18 @@ private:
     QFuture<void> m_textureJob;
     QVariantList m_parts;
     QList<MeshGeometry*> m_partGeometries;
+    struct PartInfo {
+        QList<int> submeshes;
+        bool decal = false;
+    };
+    QList<PartInfo> m_partInfo;   // Per m_partGeometries entry: what it draws (for applyMorphs()).
+
+    // Morph packs: the unmorphed display vertices, the blend shapes in the pack's order, their weights and the
+    // pack's own weights (resetMorphs()).
+    QByteArray m_morphBase;
+    QStringList m_morphNames;
+    QHash<QString, float> m_morphWeights;
+    QHash<QString, float> m_morphDefaults;
     QString m_textureInfo;
     QTemporaryDir* m_textureDir = nullptr;   // The decoded textures as PNGs (Texture.source takes files).
 };

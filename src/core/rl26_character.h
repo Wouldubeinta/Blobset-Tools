@@ -106,8 +106,26 @@ struct MaterialTexture {
     bool strandShading = false;
 };
 
-/// What a part's material ("head_mat", "hairMaterial", "beardMaterial", ...) of `slot` is drawn with.
+/// What a part's material ("head_mat", "hairMaterial", "beardMaterial", ...) of `slot` is drawn with. The kit (top,
+/// bottom, socks) is drawn from the team's kit options in `options` (isKitOption), plain without them.
 MaterialTexture materialTexture(const QString& slot, const QString& material, const Options& options);
+
+// ---- Kits ------------------------------------------------------------------------------------------------------
+//
+// The game takes the kit from the team (paTeamVisualConfig: uniformTop / uniformBottom / uniformSocks, the custom
+// kits' pattern and layer colours), not from the player. The 3D viewers put a kit's options in with the player's.
+
+/// A team kit option: "uniformTop", "uniformTop_patternLayer01", "uniformTop_layer2_colour_r", ...
+bool isKitOption(const QString& name);
+
+/// The game's licensed kits (a top with its own texture, with the shorts and socks of the same kit): for the 3D
+/// viewers' kit pick. `options` holds the uniformTop / uniformBottom / uniformSocks guids.
+struct Kit {
+    QString name;     // "Broncos NRL Home 2025"
+    int sex = 0;      // 0 men's, 1 women's
+    Options options;
+};
+const QList<Kit>& licensedKits();
 
 } // namespace Rl26Character
 

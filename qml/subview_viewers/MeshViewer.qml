@@ -8,6 +8,8 @@ import com.wouldymods.blobset 1.0
 
 // Mesh viewer: a static mesh (.mesh) of the loaded blobset in 3D. Left drag orbits, the mouse wheel zooms,
 // Reset View brings the camera back. Same header / info strip / status bar as the TXPK and DDS viewers.
+// Rugby League Live 2's morph packs (heads\\<player>.morphpack) show the base head and hair they morph, with the
+// pack's morphs as sliders on the right.
 Item {
     id: meshViewRoot
     anchors.fill: parent
@@ -143,8 +145,8 @@ Item {
                 Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 28; Layout.alignment: Qt.AlignVCenter; color: BtDarkStyle.borderDark }
 
                 HeaderButton {
-                    tip: meshManager.busy ? "Exporting the OBJ and its textures..."
-                                          : "Extract the mesh as the original file (.mesh / .mdl) or as a Wavefront .obj with its textures"
+                    tip: meshManager.busy ? "Exporting the model and its textures..."
+                                          : "Extract the mesh as the original file (.mesh / .mdl), as a Wavefront .obj with its textures, or as glTF 2.0 (.glb: textures, shape keys and the armature, for Blender)"
                     id: extractButton
                     text: "Extract ▾"
                     iconSource: meshViewRoot.iconDir + "extract_32.png"
@@ -180,6 +182,7 @@ Item {
                 id: view3d
                 anchors.fill: parent
                 anchors.bottomMargin: 28   // Room for the info strip.
+                anchors.rightMargin: morphPanel.visible ? morphPanel.width : 0
                 visible: meshManager.loaded
 
                 environment: SceneEnvironment {
@@ -322,6 +325,112 @@ Item {
                 font.pixelSize: 11
             }
 
+            // Morph packs: the pack's blend shapes (the player's face and hair, or the creator's sliders).
+            Rectangle {
+                id: morphPanel
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 28
+                width: 290
+                visible: meshManager.loaded && meshManager.morphs.length > 0
+                color: BtDarkStyle.bgDark
+                border.color: BtDarkStyle.borderDark
+                border.width: 1
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Morphs (" + meshManager.morphs.length + ")"
+                            color: BtDarkStyle.textMain
+                            font.bold: true
+                            font.pixelSize: 13
+                        }
+                        AbstractButton {
+                            id: resetMorphsButton
+                            hoverEnabled: true
+                            implicitWidth: resetMorphsText.implicitWidth + 16
+                            implicitHeight: 24
+                            BtToolTip { text: "The pack's own look: the player's face and hair at 1, the creator's sliders at 0" }
+                            onClicked: meshManager.resetMorphs()
+                            background: Rectangle {
+                                radius: 4
+                                color: resetMorphsButton.hovered ? BtDarkStyle.bgMedium : "transparent"
+                                border.color: resetMorphsButton.hovered ? BtDarkStyle.accentColor : BtDarkStyle.borderDark
+                            }
+                            contentItem: Text {
+                                id: resetMorphsText
+                                text: "Reset"
+                                color: resetMorphsButton.hovered ? BtDarkStyle.accentColor : BtDarkStyle.textMain
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: BtDarkStyle.textDim
+                        font.pixelSize: 11
+                        text: "Head: the face shapes (the player's own, or the creator's sliders). Hair: the hair fitted to them. Extract > .obj writes the shape shown."
+                    }
+
+                    ListView {
+                        id: morphList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 4
+                        model: meshManager.morphs
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: ColumnLayout {
+                            id: morphRow
+                            required property var modelData
+                            width: morphList.width - 14
+                            spacing: 0
+
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: morphRow.modelData.label
+                                color: morphSlider.value > 0 ? BtDarkStyle.textMain : BtDarkStyle.textDim
+                                font.pixelSize: 12
+                                BtToolTip { text: morphRow.modelData.name; visible: morphLabelHover.hovered }
+                                HoverHandler { id: morphLabelHover }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Slider {
+                                    id: morphSlider
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 1
+                                    value: morphRow.modelData.weight
+                                    onMoved: meshManager.setMorphWeight(morphRow.modelData.name, value)
+                                }
+                                Text {
+                                    Layout.preferredWidth: 34
+                                    horizontalAlignment: Text.AlignRight
+                                    text: morphSlider.value.toFixed(2)
+                                    color: BtDarkStyle.textDim
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Info strip (same as the other viewers).
             Rectangle {
                 anchors.left: parent.left
@@ -444,6 +553,12 @@ Item {
             icon.color: "transparent"
             onTriggered: extractDialog.start("obj")
         }
+        MenuItem {
+            text: "glTF 2.0 .glb (textures, shape keys, armature)..."
+            icon.source: meshViewRoot.iconDir + "obj_32.png"
+            icon.color: "transparent"
+            onTriggered: extractDialog.start("gltf")
+        }
     }
 
     FolderDialog {
@@ -452,7 +567,7 @@ Item {
 
         function start(fmt) {
             format = fmt
-            title = "Extract Mesh as " + (fmt === "obj" ? "OBJ" : "original file") + " to Directory"
+            title = "Extract Mesh as " + (fmt === "obj" ? "OBJ" : fmt === "gltf" ? "glTF 2.0" : "original file") + " to Directory"
             currentFolder = appOrchestrator.workFolderUrl("mesh")   // Documents\Blobset Tools\games\<game>\<platform>\mesh
             open()
         }

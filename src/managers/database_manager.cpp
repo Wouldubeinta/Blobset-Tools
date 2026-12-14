@@ -5,10 +5,13 @@
 #include "dds_image_provider.h"
 #include "m3mp_tool_manager.h"
 #include "pa_serial.h"
+#include "player_rating.h"
+#include "r25_lists.h"
 #include "rl26_lists.h"
 #include "rll3_lists.h"
 #include "rll4_lists.h"
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
@@ -707,7 +710,7 @@ QVariantList DatabaseManager::playerRows(const QString& filter, int gender, int 
                                 {u"club"_s, club},
                                 {u"clubName"_s, club >= 0 && club < clubs.size() ? clubs[club] : QString()},
                                 {u"role"_s, primary},
-                                {u"roleName"_s, rugbyLeague ? kRoleShort.value(primary) : QString::number(primary)},
+                                {u"roleName"_s, rugbyLeague ? kRoleShort.value(primary) : R25Lists::shortRoles().value(primary, QString::number(primary))},
                                 {u"rating"_s, playerRating(i)},
                                 {u"age"_s, age(i)}});
     }
@@ -851,40 +854,25 @@ QVariantList DatabaseManager::playerStatLists() const {
 int DatabaseManager::playerRating(int index) const {
     if (!m_loaded || index < 0 || index >= m_players.count())
         return 0;
-    const auto& terms = Rl26Lists::ratingTerms();
-    const int role = m_players.num(index, u"preferredRolePrimary"_s);
-    if (m_game != u"r25"_s && role >= 0 && role < terms.size() && !terms[role].isEmpty()) {
-        int sum = 0;
-        bool complete = true;
-        for (const Rl26Lists::RatingTerm& term : std::as_const(terms[role])) {
-            const QString field = ratingField(term.field);
-            if (field.isEmpty()) {
-                complete = false;
-                break;
-            }
-            sum += m_players.num(index, field) * term.mul / term.div;
-        }
-        if (complete)
-            return sum / static_cast<int>(terms[role].size());
-    }
-    // Rugby 25 (and anything the formulas don't fit): the average of the ratings.
-    int sum = 0, count = 0;
+    // The game's own OVR for the primary role (see player_rating.h).
+    const PlayerRating::Game game = m_game == u"rll3"_s ? PlayerRating::Game::Rll3
+                                    : m_game == u"rll4"_s ? PlayerRating::Game::Rll4
+                                    : m_game == u"r25"_s  ? PlayerRating::Game::R25
+                                                          : PlayerRating::Game::Rl26;
     const BigAntDb::Schema& s = m_players.schema();
-    for (const auto& fList = s.lists.value(0).fields; int f : fList) {
-        const BigAntDb::Field& field = s.fields[f];
-        if (field.type != ValueType::Int || kNotSkills.contains(field.key)
-            || field.key.contains(u"career"_s, Qt::CaseInsensitive) || skillGroup(field.key) == u"Personality"_s)
-            continue;
-        sum += m_players.num(index, field.key);
-        ++count;
-    }
-    return count ? sum / count : 0;
+    return PlayerRating::rate(game, m_players.num(index, u"preferredRolePrimary"_s, -1), [&](const char* name) {
+        for (const auto cList = PlayerRating::keyCandidates(name); const QString& c : cList)
+            if (s.has(c) && m_players.isSet(index, c))
+                return m_players.num(index, c);
+        return -1;
+    });
 }
 
 int DatabaseManager::teamRating(int index) const {
     if (!m_loaded || index < 0 || index >= m_teams.count())
         return 0;
-    // The first 17 of the main lineup (the C# editor's team rating), else the squad.
+    // The game's NClubRating::RateClub: the mean of the main lineup's players (positions and interchange), shown
+    // rounded; the squad when there's no lineup.
     QStringList keys;
     const BigAntDb::Schema& s = m_teams.schema();
     for (const QString& list : {u"NRL2026Match"_s, u"UnionMatch"_s, u"LeagueMatch"_s, u"StandardMatch"_s}) {
@@ -893,18 +881,14 @@ int DatabaseManager::teamRating(int index) const {
         keys = lineupKeys(list);
         break;
     }
-    QList<int> ids = slotValues(index, keys.mid(0, 17));
+    QList<int> ids = slotValues(index, keys);
     if (ids.isEmpty())
         ids = slotValues(index, m_rosterKeys);
-    int sum = 0, count = 0;
-    for (int id : std::as_const(ids)) {
-        const int p = playerIndexById(id);
-        if (p >= 0) {
-            sum += playerRating(p);
-            ++count;
-        }
-    }
-    return count ? sum / count : 0;
+    QList<int> ratings;
+    for (int id : std::as_const(ids))
+        if (const int p = playerIndexById(id); p >= 0)
+            ratings << playerRating(p);
+    return PlayerRating::team(ratings);
 }
 
 QString DatabaseManager::playerName(int id) const {
@@ -960,12 +944,10 @@ QVariantMap DatabaseManager::playerSummary(int id) const {
     }
     row.insert(u"first"_s, m_players.str(i, u"firstname"_s));
     row.insert(u"last"_s, m_players.str(i, u"surname"_s));
-    if (m_game != u"r25"_s)
-        row.insert(u"roles"_s, QStringList{kRoleShort.value(m_players.num(i, u"preferredRolePrimary"_s)),
-                                           kRoleShort.value(m_players.num(i, u"preferredRoleSecondary"_s)),
-                                           kRoleShort.value(m_players.num(i, u"preferredRoleTertiary"_s))}.join(u" / "_s));
-    else
-        row.insert(u"roles"_s, QString());
+    const QStringList& shortRoles = m_game == u"r25"_s ? R25Lists::shortRoles() : kRoleShort;
+    row.insert(u"roles"_s, QStringList{shortRoles.value(m_players.num(i, u"preferredRolePrimary"_s)),
+                                       shortRoles.value(m_players.num(i, u"preferredRoleSecondary"_s)),
+                                       shortRoles.value(m_players.num(i, u"preferredRoleTertiary"_s))}.join(u" / "_s));
     row.insert(u"rating"_s, playerRating(i));
     return row;
 }
@@ -1520,9 +1502,66 @@ QVariantList DatabaseManager::appearanceFields(int player) const {
 
 QVariantList DatabaseManager::playerKits(int player) const {
     QVariantList out;
-    if (!m_loaded || m_game != u"rll4"_s || player < 0 || player >= m_players.count())
+    if (!m_loaded || player < 0 || player >= m_players.count())
         return out;
     const int id = m_players.num(player, u"id"_s);
+    if (m_game == u"rl26"_s) {
+        // Rugby League 26: the kits of the player's club, then of the other teams they're in (rep sides), the home
+        // kit (the first slot's) first. Each with its kit options (uniformTop, the pattern, the layer colours) for the
+        // 3D view; a colour field gives its _r / _g / _b.
+        QList<int> teams;
+        const int club = m_players.schema().has(u"club"_s) ? m_players.num(player, u"club"_s) : m_playerClub.value(id, -1);
+        if (club >= 0 && club < m_teams.count())
+            teams << club;
+        for (int t = 0; t < m_teams.count(); ++t)
+            if (t != club && slotValues(t, m_rosterKeys).contains(id))
+                teams << t;
+        for (const int t : std::as_const(teams)) {
+            const QVariantMap kits = jerseys(t);
+            if (!kits.value(u"ok"_s).toBool())
+                continue;
+            QList<int> order;
+            if (const QVariantList kitSlots = kits.value(u"slots"_s).toList(); !kitSlots.isEmpty())
+                order << kitSlots.first().toMap().value(u"uniform"_s).toInt();
+            const QVariantList uniforms = kits.value(u"uniforms"_s).toList();
+            for (const QVariant& u : uniforms)
+                if (!order.contains(u.toMap().value(u"index"_s).toInt()))
+                    order << u.toMap().value(u"index"_s).toInt();
+            const QString team = teamFullName(t);
+            for (const int index : std::as_const(order)) {
+                if (index < 0 || index >= uniforms.size())
+                    continue;
+                const QVariantMap uniform = uniforms.at(index).toMap();
+                if (uniform.value(u"hidden"_s).toBool())
+                    continue;
+                QVariantMap options;
+                for (const QVariant& f : jerseyFields(t, index)) {
+                    const QVariantMap m = f.toMap();
+                    const QString name = m.value(u"name"_s).toString();
+                    if (!name.startsWith(u"uniform"_s))
+                        continue;
+                    const QString kind = m.value(u"kind"_s).toString();
+                    if (kind == u"colour"_s) {
+                        const QColor c(m.value(u"value"_s).toString());
+                        options.insert(name + u"_r"_s, c.red());
+                        options.insert(name + u"_g"_s, c.green());
+                        options.insert(name + u"_b"_s, c.blue());
+                    } else if (kind == u"number"_s || kind == u"choice"_s || kind == u"bool"_s) {
+                        options.insert(name, m.value(u"value"_s).toDouble());
+                    }
+                }
+                if (!options.contains(u"uniformTop"_s))
+                    continue;
+                out << QVariantMap{{u"team"_s, t},
+                                   {u"uniform"_s, index},
+                                   {u"name"_s, u"%1 - %2"_s.arg(team, uniform.value(u"name"_s).toString())},
+                                   {u"options"_s, options}};
+            }
+        }
+        return out;
+    }
+    if (m_game != u"rll4"_s)
+        return out;
     for (int t = 0; t < m_teams.count(); ++t) {
         if (!slotValues(t, m_rosterKeys).contains(id))
             continue;
@@ -1571,6 +1610,18 @@ bool DatabaseManager::setAppearanceField(int player, const QString& key, const Q
 // ---------------------------------------------------------------------------
 
 QStringList DatabaseManager::list(const QString& name) const {
+    if (m_game == u"r25"_s) {   // Wouldy's R25 Database Editor's lists (StringArrays.cs).
+        if (name == u"countryOfBirth"_s || name == u"repCountry"_s) return R25Lists::countries();
+        if (name == u"affiliations"_s) return R25Lists::affiliations();
+        if (name == u"stadiums"_s) return R25Lists::stadiums();
+        if (name == u"roles"_s) return R25Lists::roles();
+        if (name == u"roleShort"_s) return R25Lists::shortRoles();
+        if (name == u"teamTypes"_s) return R25Lists::teamTypes();
+        if (name == u"conversionStyles"_s) return R25Lists::conversionStyles();
+    }
+    if (name == u"movementProfiles"_s) return R25Lists::movementProfiles();
+    if (name == u"temperaments"_s) return R25Lists::temperaments();
+    if (name == u"photogrammetry"_s) return R25Lists::photogrammetry();
     if (m_game == u"rll4"_s) {   // Wouldy's RLL4 Database Editor's lists.
         if (name == u"countryOfBirth"_s) return Rll4Lists::countries();
         if (name == u"repCountry"_s) return Rll4Lists::repCountries();

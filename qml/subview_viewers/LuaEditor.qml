@@ -6,14 +6,24 @@ import com.wouldymods.blobset 1.0
 
 // Lua script editor (M3MPViewer.qml): LuaJIT scripts are decompiled into it (M3mpToolManager::openLuaAt), and
 // Save compiles the script back to bytecode, puts it into the M3MP and rebuilds the M3MP into the mods folder
-// (M3mpToolManager::saveLua). Covers the viewer while it's open.
+// (M3mpToolManager::saveLua). Covers the viewer while it's open. FlatLuaEditor.qml uses it too, for the flat Lua
+// data (FlatLuaManager: the same openLuaAt / checkLua / saveLua), with its own wording below.
 
 Rectangle {
     id: editor
     color: BtDarkStyle.bgDarkest
     visible: false
 
-    required property var manager      // The viewer's M3mpToolManager.
+    required property var manager      // The viewer's M3mpToolManager (or FlatLuaManager).
+
+    // The wording (the M3MP viewer's by default).
+    property string closeTip: "Back to the M3MP's files (Esc)"
+    property string saveTip: "Compile the script, put it into the M3MP and rebuild the M3MP into the mods folder (Ctrl+S)"
+    property string savingMessage: "Compiled - rebuilding the M3MP into the mods folder..."
+    property string checkOkMessage: "No errors: the script compiles."
+    property string unsavedInfo: "Save compiles it and rebuilds the M3MP into the mods folder."
+
+    signal closed()                    // Once the editor has closed (after afterClose).
 
     property int entry: -1
     property string path: ""
@@ -88,6 +98,7 @@ Rectangle {
         afterClose = null
         if (next)
             next()
+        closed()
     }
 
     // --- Save / check --------------------------------------------------------------------------------------
@@ -99,7 +110,7 @@ Rectangle {
         if (manager.saveLua(entry, codeArea.text, true)) {
             dirty = false
             savePending = true
-            message = "Compiled - rebuilding the M3MP into the mods folder..."
+            message = savingMessage
             messageOk = true
         }
     }
@@ -109,7 +120,7 @@ Rectangle {
         if (result.ok) {
             errorLine = 0
             errorText = ""
-            message = "No errors: the script compiles."
+            message = checkOkMessage
             messageOk = true
         } else {
             showError(result.line, result.error)
@@ -298,14 +309,14 @@ Rectangle {
 
                 EditorButton {
                     text: "◀ Close"
-                    tip: "Back to the M3MP's files (Esc)"
+                    tip: editor.closeTip
                     onClicked: editor.close()
                 }
                 Rectangle { width: 1; Layout.preferredHeight: 26; color: BtDarkStyle.borderDark }
                 EditorButton {
                     text: editor.dirty ? "Save to Mods •" : "Save to Mods"
                     iconSource: "qrc:/qt/qml/com/wouldymods/blobset/assets/ext/save_32.png"
-                    tip: "Compile the script, put it into the M3MP and rebuild the M3MP into the mods folder (Ctrl+S)"
+                    tip: editor.saveTip
                     enabled: editor.writable && !editor.loading && editor.loadError === "" && !editor.manager.busy
                     checked: editor.dirty
                     onClicked: editor.save()
@@ -565,7 +576,7 @@ Rectangle {
         id: closeDialog
         title: "Unsaved Script"
         text: "You changed " + editor.fileName + " but haven't saved it."
-        informativeText: "Save compiles it and rebuilds the M3MP into the mods folder."
+        informativeText: editor.unsavedInfo
         buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
         onButtonClicked: function (button, role) {
             if (button === MessageDialog.Save) {

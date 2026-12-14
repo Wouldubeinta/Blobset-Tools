@@ -61,8 +61,12 @@ Manager, Vortex support, a command line, a Mesh Viewer, Xbox 360 textures and mu
   **Save Editor** and **Career Editor** (Academy and career saves of Rugby League 26, Rugby League Live 4 and Rugby
   League Live 3), the **3D Appearance Editor** (Rugby League 26 and Rugby League Live 4 players built in 3D), the
   **Commentary Editor** and **Dialogue Editor** (the commentary lines and the names it can say in Rugby League 26,
-  Rugby 25, AFL 23, Cricket 24 and Tiebreak) and the Lua editor (the games' LuaJIT scripts, decompiled to edit and
-  compiled back).
+  Rugby 25, AFL 23, Cricket 24 and Tiebreak) and the Lua editor (the games' LuaJIT scripts and the V4 games' flat
+  Lua data, decompiled to edit and compiled back).
+- **glTF 2.0 export** (`.glb`, for Blender) from every Mesh Viewer and the 3D Appearance Editor: textures, shape keys
+  and the game's rig as the armature.
+- **The games' own OVR ratings** for players and teams in the Database, Save and Career Editors (Rugby League 26,
+  Rugby 25, Rugby League Live 4 and Rugby League Live 3), worked out from the games' code and rating data.
 - **Raw Databases** in the Database, Save and Career Editors: every player, team, roster, lineup, ... as a table to
   edit, with CSV export / import (the C# editors' CSV files import too).
 - **Replace files** by drag and drop (files, whole folders, a `.wav` for any sound, also inside sound banks), and
@@ -86,6 +90,9 @@ Manager, Vortex support, a command line, a Mesh Viewer, Xbox 360 textures and mu
 3. **Tick the games you own.** Blobset Tools will only list those games. Run the setup again any time to add or
    remove games (your settings and mods are kept).
 4. Optionally tick **Set up Vortex Mod Manager support** (only if you use Vortex).
+5. Installing on another drive than Windows' (e.g. `D:\Games\Blobset Tools`)? **Keep my settings, game profiles,
+   mods and backups in the install folder** (ticked there) keeps everything Blobset Tools writes next to the exe
+   instead of in Documents - see below.
 
 ### Where your files go
 
@@ -111,8 +118,14 @@ Use **Options > Open Data Folder** to open it. Uninstalling Blobset Tools leaves
 > `Settings.ini` from next to the exe into `Documents\Blobset Tools` (extracted blobsets are left behind; run Extract
 > again if you need them).
 >
+> **Installed on another drive?** With **Keep my settings, game profiles, mods and backups in the install folder**
+> (offered by the setup when the install folder isn't on the Windows drive), `Settings.ini`, `cli.log` and the
+> `games` folder live in the install folder instead (e.g. `D:\Games\Blobset Tools\games\<Game>\<Platform>\`). An
+> existing `Documents\Blobset Tools` is moved over the first time Blobset Tools starts (extracted blobsets are left
+> behind). Run the setup again without the option to go back to Documents; your data is moved back the same way.
+>
 > **Want a portable copy?** Put an empty file called `portable.txt` next to `Blobset-Tools.exe` and everything stays
-> next to the exe, like before.
+> next to the exe, like before (the setup option above does just that).
 
 ---
 
@@ -187,6 +200,7 @@ Files panel scrolls it left / right.
   - `.bsb` in the BSB Viewer
   - `.wem`, `.bnk`, `.fsb`, `.bank`, `.fev` in the audio viewers
   - `.str`, `.lua`, `.txt` as text
+  - `flatluadata.blob.dat` / `flatluadata.init.blob.luadata` in the Lua editor (see [Lua scripts](#replacing-files))
   - anything else in the Hex Viewer
 
 ![Image 3](https://github.com/Wouldubeinta/Blobset-Tools/blob/qt6_master/readme/3.jpg?raw=true)
@@ -198,14 +212,20 @@ Files panel scrolls it left / right.
 - Besides the static `.mesh` files it shows Rugby League 26's skinned models (`.modelcomponent.mdl` with their
   `.blendshapes.mdat`), Rugby League Live 3 / 4's skinned parts, and Rugby League Live 2 / AFL Live models (PSSG
   scenes in `.model.m3mp`: stadiums, props, generated heads) with their decal layers (logos, numbers).
+- Rugby League Live 2's morph packs (`heads\<player>.morphpack`) show the base head and hair they morph, with the
+  pack's morphs as sliders (**Morphs**, **Reset**).
 - Meshes are shown with their textures (**Textures: On / Off**): each part gets the colour texture of its material
   (Rugby League Live 3 / 4: the `.material.mat` next to the mesh; Rugby League 26 and the other V4 games: the
-  material inside the mesh). They load in the background with a progress bar in the status bar.
+  material inside the mesh). Rugby League 26's player heads get their own scanned face textures
+  (`characters\heads\textures\<head>_col_*`), as the game picks them. They load in the background with a progress bar
+  in the status bar.
 - **Left drag** orbits, **middle drag** moves, the **wheel** zooms - once you're close it keeps going forward, so you
   can zoom into a stadium. **Reset View** brings the mesh back.
 - **Extract > Wavefront .obj + textures** writes `<name>.obj`, `<name>.mtl` and the textures each part uses as PNGs
-  in `<name>_textures`, so the model opens textured in Blender and the like. **Extract > Original .mesh** saves the
-  file as it is.
+  in `<name>_textures`, so the model opens textured in Blender and the like. **Extract > glTF 2.0 .glb** writes one
+  file with everything Blender can import (File > Import > glTF 2.0): every part with its materials and textures,
+  both UV sets, vertex colours, the blend shapes / morphs as shape keys and, for skinned models, the game's rig as the
+  armature with its skin weights. **Extract > Original file** saves the file as it is.
 
 ![Image 4](https://github.com/Wouldubeinta/Blobset-Tools/blob/qt6_master/readme/4.jpg?raw=true)
 
@@ -286,6 +306,12 @@ script again shows your text as you saved it. Decompiled scripts have numbered n
 write some conditions differently, but they compile to the same code. The editor is read only for bytecode Blobset Tools
 can't write back (LuaJIT 2.0, 32 bit or console scripts) and for M3MPs not opened from the game's files.
 
+**Flat Lua data** (Rugby League 26 and the other V4 games): the game's script-config tables (`flatluadata.blob.dat`
+with `flatluadata.init.blob.luadata`) aren't scripts but packed tables. Double-click either file and they're
+decompiled into the Lua editor as one Lua table per config module. **Check** (F7) compiles it, and **Save to Mods**
+compiles it back and writes the three flatluadata files into the mods folder; then click **Modify**. Your edited copy
+opens next time.
+
 ---
 
 ### Creating TXPK Files
@@ -362,8 +388,18 @@ Database Editor reads it.
   State of Origin / City v Country / All Stars, contract, commentary name), the ratings, personality and perk,
   career numbers and match stats, and the **Appearance** (face, hair, body, gear, tattoos), also in 3D with the
   [3D Appearance Editor](#3d-appearance-editor).
-  **Randomize** rolls star, average or rookie stats for the player's position (rugby league games). Overall
-  ratings (OVR) are worked out the same way as the original RL26 Database Editor.
+  **Randomize** rolls star, average or rookie stats for the player's position (rugby league games).
+- **Overall ratings (OVR)** are the games' own, worked out from each game's code and rating data (the same in the
+  Save and Career Editors):
+
+  | Game | Player OVR (by primary position) |
+  |---|---|
+  | Rugby League 26 | Physicality, Movement, Kicking, Handling and Evasion: each the position's weighted stats (with its position modifiers), then the position's category weights |
+  | Rugby 25 | the position's weighted stats over its weighted caps (all 23 union and league positions) |
+  | Rugby League Live 4 | the stats the position counts over that position's caps |
+  | Rugby League Live 3 | the position's weights (backs, halves, hooker, forwards) of the 7 main stats |
+
+  A team's OVR is the average of its lineup's players (the 13 and the interchange), as the game shows it.
 - Search and filter teams and players (by name, id, gender, position or a team's squad), and export both lists
   as CSV.
 - **Raw Databases**: the database as tables (see [Raw Databases](#raw-databases)).
@@ -375,7 +411,10 @@ from the sound M3MP (`sound\dialogue.mempack.m3mp` in RL26 / Rugby 25, `sound\ui
 Jersey and appearance fields whose names the games' files don't give away are shown as "Unknown 0x...". RLL3
 jerseys show the name, manufacturer, licensed jersey and the name / number styles (colours are palette numbers);
 RLL3's logo, supporters, countries, manufacturer and licensed jersey, and RLL4's logos, supporters, commentary,
-stadiums, countries, manufacturer and licensed jersey are picked by name from Wouldy's lists.
+stadiums, countries, manufacturer and licensed jersey are picked by name from Wouldy's lists. Rugby 25's team type,
+affiliation and stadium, and its players' positions (the 23 union and league roles), countries, movement profile,
+temperament, conversion style and photogrammetry status are drop downs too (Wouldy's R25 lists); Rugby 25 doesn't
+use State of Origin, City v Country or All Stars, so they aren't shown.
 
 Based on Wouldy's RL26 and RLL3 Database Editors (C#).
 
@@ -414,11 +453,14 @@ Based on Wouldy's RLL3 and RLL4 Career Save Editors (C#).
 Rugby League 26 and Rugby League Live 4: the **3D Appearance Editor** button on the Appearance tab of the Database,
 Save and Career Editors builds the player in 3D from their appearance, the way the game does: the head, hair, beard,
 body, kit and boots models, with the skin, eyes, hair, beard and cap textures made like the game's character creator
-makes them (RLL4 players wear their team's kit). The appearance fields are beside the player (sliders and the game's
+makes them. Players wear a team jersey: the **Kit** list has the player's teams' kits (RLL4: and the licensed
+jerseys), Plain, and in Rugby League 26 every licensed kit of the game. The appearance fields are beside the player (sliders and the game's
 lists of heads, hair styles, beards, boots, ...), and every change shows straight away.
 
 - **Whole Body** / **Face** views, **Textures** and **Wireframe** on / off.
 - **Left drag** orbits, **middle drag** moves, the **wheel** zooms.
+- **Export glTF...** saves the player as shown as a glTF 2.0 `.glb` for Blender (File > Import > glTF 2.0): every
+  part with its textures, the face and body shapes as shape keys, and the game's rig as the armature.
 - The edits go into the editor that opened it, so they're saved with it. **Back** (or Esc) returns to the editor.
 
 ### Raw Databases

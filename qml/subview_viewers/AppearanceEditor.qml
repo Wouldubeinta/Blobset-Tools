@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick3D
 import QtQuick3D.Helpers
@@ -159,6 +160,19 @@ Rectangle {
                     text: checked ? "Wireframe: On" : "Wireframe: Off"
                     checkable: true
                     enabled: look.hasModel
+                }
+                Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 28; color: BtDarkStyle.borderDark }
+                HeaderButton {
+                    text: look.exporting ? "Exporting..." : "Export glTF..."
+                    tip: look.texturing ? "Wait for the textures to finish building"
+                                        : "Save the player as shown as glTF 2.0 (.glb, for Blender: File > Import > glTF 2.0): every part with its textures, the face and body shapes as shape keys, and the game's rig as the armature"
+                    enabled: look.hasModel && !look.loading && !look.texturing && !look.exporting
+                    onClicked: {
+                        const safe = (root.title || "player").replace(/[^A-Za-z0-9 _.-]/g, "_").trim() || "player"
+                        exportDialog.currentFolder = appOrchestrator.workFolderUrl("mesh")
+                        exportDialog.selectedFile = exportDialog.currentFolder + "/" + encodeURIComponent(safe + ".glb")
+                        exportDialog.open()
+                    }
                 }
             }
         }
@@ -575,5 +589,14 @@ Rectangle {
             text: field.value
             onEditingFinished: if (text !== field.value) root.commit(field.key, text)
         }
+    }
+
+    FileDialog {
+        id: exportDialog
+        title: "Export the Player as glTF 2.0"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["glTF 2.0 binary (*.glb)"]
+        defaultSuffix: "glb"
+        onAccepted: look.exportGltf(selectedFile.toString(), root.title)
     }
 }

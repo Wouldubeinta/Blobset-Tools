@@ -11,7 +11,6 @@
 #include <QSet>
 #include <QVariantMap>
 
-#include <algorithm>
 
 using namespace Qt::StringLiterals;
 

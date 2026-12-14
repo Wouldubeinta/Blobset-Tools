@@ -34,6 +34,7 @@ struct Data {
     QHash<int, Rl26Character::Rgb> hairColours;
     QList<int> hairColourOrder;              // The swatches in the game's order.
     int firstHairColour = 0;
+    QList<Rl26Character::Kit> kits;          // The licensed kits (make_inc.py's "kits").
 };
 
 ItemMap readItemMap(const QJsonObject& def) {
@@ -77,6 +78,16 @@ const Data& data() {
             if (first)
                 out.firstHairColour = guid;
             first = false;
+        }
+        for (const QJsonValue& v : root.value(u"kits"_s).toArray()) {
+            const QJsonObject k = v.toObject();
+            Rl26Character::Kit kit;
+            kit.name = k.value(u"name"_s).toString();
+            kit.sex = k.value(u"sex"_s).toString() == u"f"_s ? 1 : 0;
+            for (const QString& part : {u"uniformTop"_s, u"uniformBottom"_s, u"uniformSocks"_s})
+                if (k.contains(part))
+                    kit.options.insert(part, k.value(part).toInt());
+            out.kits.append(kit);
         }
         out.options = root.value(u"options"_s).toObject();
         for (const QJsonValue& v : root.value(u"blendShapes"_s).toArray()) {
@@ -818,7 +829,81 @@ MaterialTexture materialTexture(const QString& slot, const QString& material, co
         tintedItem(helmet, u"helmet"_s, tints, u"headwear"_s);
         return out;
     }
-    return out;   // Kit: its textures come from the team's kit (not drawn yet).
+    if (slot == u"top"_s || slot == u"bottom"_s || slot == u"socks"_s) {
+        // assetmap.lua's uniformTop / uniformBottom / uniformSocks ColourLayers, MaterialLayers and NormalLayers, from
+        // the team's kit options. A licensed kit: its own texture. A custom one: the base in colour 1, the pattern
+        // (uniformX_patternLayer01) in colours 2 - 4 where its R, G and B masks are, and a top's collar in colours
+        // 5 - 6. The decals (logos) and the name / number aren't drawn. No kit: the plain colour.
+        const QString part = slot == u"top"_s ? u"uniformTop"_s : slot == u"bottom"_s ? u"uniformBottom"_s : u"uniformSocks"_s;
+        if (!options.contains(part))
+            return out;
+        const QJsonObject* it = item(part, int(options.value(part)));
+        if (!it)
+            return out;
+        const QString itemSex = it->value(u"sex"_s).toString();
+        if (!itemSex.isEmpty() && !itemSex.contains(int(options.value(u"sex"_s, 0)) == 1 ? u'f' : u'm'))
+            return out;   // Another sex's kit: its texture doesn't fit this player's model.
+        const auto tint = [&](int layer) {
+            const QString stem = u"%1_layer%2_colour"_s.arg(part).arg(layer);
+            return Rgb{float(options.value(stem + u"_r"_s, 255)), float(options.value(stem + u"_g"_s, 255)),
+                       float(options.value(stem + u"_b"_s, 255))};
+        };
+        // A layer from one of the uniform texture maps (by guid, else by name), or nothing ("noLayer", not there).
+        const auto layer = [&](QList<TextureLayer>& to, const QString& map, std::optional<int> guid, const QString& name,
+                               const QList<Rgb>& tints, const QString& blend = {}) {
+            if (!guid && name.isEmpty())
+                return;
+            const QJsonObject* t = textureItem(map, guid, name);
+            if (!t || t->contains(u"noLayer"_s) || t->value(u"name"_s).toString().isEmpty())
+                return;
+            TextureLayer l;
+            l.path = texturePath(map, t->value(u"name"_s).toString());
+            l.blend = blend.isEmpty() ? t->value(u"blend"_s).toString(u"creator_copy"_s) : blend;
+            l.tints = tints;
+            to.append(l);
+        };
+        const QString colour = it->value(u"colTexture"_s).toString();
+        if (!colour.isEmpty()) {
+            layer(out.layers, part + u"_col"_s, std::nullopt, colour, {});
+        } else {
+            layer(out.layers, part + u"_patternBase_col"_s, 0, {}, {tint(1)});
+            layer(out.layers, part + u"_patternLayers01_col"_s, int(options.value(part + u"_patternLayer01"_s, 0)), {},
+                  {tint(2), tint(3), tint(4)});
+        }
+        if (slot == u"top"_s)
+            layer(out.layers, u"uniformTop_collarLayers01_col"_s, std::nullopt, it->value(u"collarLayer"_s).toString(),
+                  {tint(5), tint(6)});
+        if (out.layers.isEmpty())
+            return out;
+        // The "mat" and normal maps: the model's own base ones (tops and shorts: "<sex>_<name>_base_mat"), then the
+        // item's (a top's second ones with long sleeves).
+        const bool longSleeves = int(options.value(u"topType"_s, 0)) == 1;
+        for (const QString& kind : {u"mat"_s, u"nrm"_s}) {
+            QList<TextureLayer>& to = kind == u"mat"_s ? out.glossLayers : out.normalLayers;
+            const QString map = part + u'_' + kind;
+            if (slot != u"socks"_s)
+                layer(to, map, std::nullopt, u"%1_%2_base_%3"_s.arg(itemSex, it->value(u"name"_s).toString(), kind), {},
+                      u"creator_copy"_s);
+            const QString field = kind + u"Texture"_s;
+            QString name = slot == u"top"_s && longSleeves ? it->value(field + u'2').toString() : QString();
+            if (name.isEmpty())
+                name = it->value(field).toString();
+            layer(to, map, std::nullopt, name, {}, to.isEmpty() ? u"creator_copy"_s : QString());
+        }
+        out.kind = MaterialTexture::Kind::Layers;
+        out.style = u"kit"_s;
+        out.gloss = 0.45f;
+        return out;
+    }
+    return out;
+}
+
+bool isKitOption(const QString& name) {
+    return name.startsWith(u"uniformTop"_s) || name.startsWith(u"uniformBottom"_s) || name.startsWith(u"uniformSocks"_s);
+}
+
+const QList<Kit>& licensedKits() {
+    return data().kits;
 }
 
 } // namespace Rl26Character

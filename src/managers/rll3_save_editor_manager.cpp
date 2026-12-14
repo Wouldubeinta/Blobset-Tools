@@ -2,6 +2,7 @@
 
 #include "app_orchestrator.h"
 #include "dds_image_provider.h"
+#include "player_rating.h"
 #include "rll3_lists.h"
 #include "rll3_save_lists.h"
 
@@ -68,17 +69,16 @@ const char* const kStatKeys[7] = {"technicalAbility.speed", "technicalAbility.st
                                   "technicalAbility.footwork", "technicalAbility.agility", "technicalAbility.fitness",
                                   "technicalAbility.strategy"};
 
-// The C# editor's Rating.cs: 30 + (stat - 30) / divisor, per stat (speed .. strategy), by primary role.
+// The game's own OVR (rll3.exe CPlayerRating with playerrating_config's RoleAttributeWeightMap, see
+// player_rating.h), from the stats speed .. strategy, by primary role. A whole number already.
 double ratingFor(int role, const int stats[7]) {
-    static const double backs[7] = {3.5, 6.5, 9.5, 5, 18.5, 9.5, 9.5};
-    static const double halves[7] = {9.5, 18.5, 6.5, 6.5, 9.5, 9.5, 3};
-    static const double hooker[7] = {1000, 18.5, 3.5, 6.5, 18.5, 18.5, 2.3};
-    static const double forwards[7] = {9.5, 2.3, 9.5, 9.5, 18.5, 5, 1000};
-    const double* d = role <= 2 ? backs : role <= 4 ? halves : role == 6 ? hooker : forwards;
-    double r = 30;
-    for (int i = 0; i < 7; ++i)
-        r += (stats[i] - 30) / d[i];
-    return r;
+    static const char* const names[7] = {"speed", "strength", "technique", "footwork", "agility", "fitness", "strategy"};
+    return PlayerRating::rate(PlayerRating::Game::Rll3, role, [stats](const char* name) {
+        for (int i = 0; i < 7; ++i)
+            if (std::strcmp(name, names[i]) == 0)
+                return stats[i];
+        return -1;
+    });
 }
 int roundRating(double r) {
     return static_cast<int>(std::round(r));   // Away from zero, as the C# editor shows it.
@@ -599,13 +599,15 @@ int Rll3SaveEditorManager::teamRating(int team) const {
     const qsizetype at = recordAt(u"team"_s, team);
     if (at < 0)
         return 0;
+    // The mean of the lineup's players (17: the 13 and the interchange), rounded.
     const int count = qMin<int>(17, static_cast<int>(readNum(at + kLineupAmount, 2, true, false)));
-    if (count <= 0)
-        return 0;
-    int sum = 0;
-    for (int slot = 0; slot < count; ++slot)
-        sum += ratingOfId(static_cast<int>(readNum(at + kLineups + 4 * slot, 4, true, true)));
-    return roundRating(sum / 17.0);
+    QList<int> ratings;
+    for (int slot = 0; slot < count; ++slot) {
+        const int id = static_cast<int>(readNum(at + kLineups + 4 * slot, 4, true, true));
+        if (playerIndexById(id) >= 0 || m_originalIndex.contains(id))
+            ratings << ratingOfId(id);
+    }
+    return PlayerRating::team(ratings);
 }
 
 // =================================================================================================================

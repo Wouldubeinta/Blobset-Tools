@@ -111,15 +111,20 @@ bool isPortable() {
     return QFileInfo::exists(QDir(installDir()).filePath(kPortableMarker));
 }
 
+namespace {
+
+/// Documents\Blobset Tools: the data folder when Blobset Tools isn't portable.
+QString documentsDataDir() {
+    QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (documents.isEmpty())
+        documents = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir::cleanPath(QDir(documents).filePath(kDataFolderName));
+}
+
+} // namespace
+
 QString dataDir() {
-    static const QString dir = []() {
-        if (isPortable())
-            return installDir();
-        QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        if (documents.isEmpty())
-            documents = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        return QDir::cleanPath(QDir(documents).filePath(kDataFolderName));
-    }();
+    static const QString dir = []() { return isPortable() ? installDir() : documentsDataDir(); }();
     return dir;
 }
 
@@ -163,15 +168,15 @@ QStringList prepare() {
         log.append(u"Error: could not create the data folder %1."_s.arg(QDir::toNativeSeparators(data)));
         return log;
     }
-    if (isPortable())
-        return log;   // Everything stays next to the exe.
-
     const QDir install(installDir());
-    const bool sameFolder = QDir::cleanPath(install.absolutePath()).compare(QDir::cleanPath(data), Qt::CaseInsensitive) == 0;
+    // The other layout, carried over once (backups, mappings, mods, settings): portable (data in the install folder,
+    // setup's option for other drives than Windows') takes what was in Documents\Blobset Tools, and the other way
+    // round (an old portable layout, or the option turned off in setup).
+    const QString other = isPortable() ? documentsDataDir() : install.absolutePath();
+    const bool sameFolder = QDir::cleanPath(other).compare(QDir::cleanPath(data), Qt::CaseInsensitive) == 0;
     QStringList failures;
 
-    // The old layout kept everything next to the exe: carry it over once (backups, mappings, mods, settings).
-    const QString oldGames = install.filePath(u"games"_s);
+    const QString oldGames = QDir(other).filePath(u"games"_s);
     const QString newGames = QDir(data).filePath(u"games"_s);
     if (!sameFolder && QFileInfo(oldGames).isDir() && !QFileInfo::exists(newGames)) {
         const int copied = copyMissing(oldGames, newGames, true, &failures);
@@ -179,7 +184,7 @@ QStringList prepare() {
                    u"Extracted blobsets were left behind (run Extract again if you need them)."_s
                        .arg(copied).arg(QDir::toNativeSeparators(oldGames), QDir::toNativeSeparators(newGames)));
     }
-    const QString oldSettings = install.filePath(u"Settings.ini"_s);
+    const QString oldSettings = QDir(other).filePath(u"Settings.ini"_s);
     const QString newSettings = QDir(data).filePath(u"Settings.ini"_s);
     if (!sameFolder && QFileInfo::exists(oldSettings) && !QFileInfo::exists(newSettings) && QFile::copy(oldSettings, newSettings))
         log.append(u"Moved Settings.ini to %1."_s.arg(QDir::toNativeSeparators(data)));

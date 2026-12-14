@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Blobset-Tools VERSION 2.1.10.80 LANGUAGES CXX)
+project(Blobset-Tools VERSION 2.1.10.85 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -132,6 +132,17 @@ qt_add_executable(Blobset-Tools
     # Lua scripts: LuaJIT bytecode <-> Lua (M3MP viewer's LuaEditor.qml)
     src/core/lua_script.h
     src/core/lua_script.cpp
+    # The V4 games' flat Lua data (flatluadata.blob.dat + .init.blob.luadata) <-> Lua (FlatLuaEditor.qml)
+    src/core/flat_lua_data.h
+    src/core/flat_lua_data.cpp
+    src/core/gltf_writer.h
+    src/core/gltf_writer.cpp
+    src/core/player_rating.h
+    src/core/player_rating.cpp
+    src/core/r25_lists.h
+    src/core/r25_lists.cpp
+    src/core/rig_file.h
+    src/core/rig_file.cpp
     src/core/lua_highlighter.h
     src/core/lua_highlighter.cpp
     src/thirdparty/ljd/ljd.h
@@ -226,6 +237,8 @@ qt_add_executable(Blobset-Tools
     src/managers/commentary_editor_manager.cpp
     src/managers/dialogue_editor_manager.h
     src/managers/dialogue_editor_manager.cpp
+    src/managers/flat_lua_manager.h
+    src/managers/flat_lua_manager.cpp
     src/managers/rll4_career_fields.inc
     src/managers/rll3_career_editor_manager.h
     src/managers/rll3_career_editor_manager.cpp
@@ -398,6 +411,7 @@ qt_add_qml_module(Blobset-Tools
         qml/subview_viewers/RawDatabaseView.qml
         qml/subview_viewers/M3MPViewer.qml
         qml/subview_viewers/LuaEditor.qml
+        qml/subview_viewers/FlatLuaEditor.qml
         qml/subview_viewers/M3MPCreator.qml
         qml/subview_viewers/MeshViewer.qml
         qml/subview_viewers/AppearanceEditor.qml

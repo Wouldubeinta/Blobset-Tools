@@ -11,6 +11,7 @@
  * of the License, or (at your option) any later version.
  */
 
+#include "gltf_writer.h"
 #include "mesh_file.h"
 
 #include <QHash>
@@ -87,6 +88,29 @@ public:
     // of the older games and the model's texpack. Writes into `outDir`.
     static Result exportObj(const MeshFile& mesh, const QString& meshPath, const QString& outDir,
                             const QString& baseName, const Context& context, const Progress& progress = nullptr);
+
+    // glTF 2.0 binary, <name>.glb (one file, the textures inside; Blender: File > Import > glTF 2.0): the mesh with
+    // its materials as glTF PBR (colour, normal map, RL26's "mat" maps as metallic / roughness / occlusion, the
+    // stadiums' baked light maps as occlusion on the second UV set; every texture a material names is listed in its
+    // extras), vertex colours, both UV sets, the blend shapes as shape keys (at `morphWeights`), and the armature:
+    // a PSSG scene's own skeleton, or the game's rig for its skinned character parts (RigFile).
+    static Result exportGltf(const MeshFile& mesh, const QString& meshPath, const QString& outDir,
+                             const QString& baseName, const Context& context,
+                             const QHash<QString, float>& morphWeights = {}, const Progress& progress = nullptr);
+
+    // ---- glTF helpers (also used by the 3D Player Appearance Editors' export) ----
+    static QByteArray pngBytes(const QImage& image);
+    /// RL26's "mat" maps (R metalness, G gloss, B occlusion) in glTF's layout: R occlusion, G roughness, B metalness.
+    static QImage gltfMetalRough(const QImage& mat);
+    /// A normal map with X / Y / Z in R / G / B: a swizzled one (X in alpha, Y in green: RLL4's kits) is rebuilt.
+    static QImage gltfNormal(const QImage& normal);
+    /// The mesh's vertex data as a glTF mesh (no primitives yet): positions, normals, UVs, colours, skinning, and
+    /// its blend shapes as morph targets at `morphWeights`. `base`: the vertices without any morph applied.
+    static Gltf::Mesh gltfMesh(const MeshFile& mesh, const QString& name, const QHash<QString, float>& morphWeights,
+                               const QByteArray& base = QByteArray());
+    /// The game's character rig (rigs/player_male, RLL4 rigs/cricket_male) as a skin, when one has more joints than
+    /// the highest joint index the skinned parts use (`highestJoint`). False when none fits.
+    static bool loadRig(const Context& context, int highestJoint, Gltf::Skin* skin);
 };
 
 #endif // MESH_TEXTURE_EXPORT_H

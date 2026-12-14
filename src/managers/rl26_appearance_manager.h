@@ -59,6 +59,7 @@ class Rl26AppearanceManager : public QObject {
     Q_PROPERTY(float headRadius READ headRadius NOTIFY boundsChanged)
     Q_PROPERTY(QString modelsInfo READ modelsInfo NOTIFY partsChanged)    // The model names, for the info strip.
     Q_PROPERTY(bool texturing READ texturing NOTIFY texturingChanged)    // Textures being built in the background.
+    Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)    // A glTF export is being written.
     // The parts' colour textures by part key: {url, alpha (0 opaque, 1 cut out, 2 blended)}. Apart from the parts so
     // new textures don't rebuild the view's models.
     Q_PROPERTY(QVariantMap textures READ textures NOTIFY texturesChanged)
@@ -82,6 +83,7 @@ public:
     float headRadius() const { return m_headRadius; }
     QString modelsInfo() const { return m_modelsInfo; }
     bool texturing() const { return m_texturing; }
+    bool exporting() const { return m_exporting; }
     QVariantMap textures() const;
     QString environmentUrl();
 
@@ -96,6 +98,11 @@ public:
     Q_INVOKABLE void refresh();
     /// Lets go of the editor and the drawn parts (the models stay cached).
     Q_INVOKABLE void close();
+    /// The player as shown, as glTF 2.0 (.glb, for Blender) at `fileUrl`: every part with the textures built here
+    /// (colour, normal, roughness / occlusion), the face and body shapes as shape keys at the player's values, and the
+    /// game's rig as the armature (rigs/player_male; RLL4 rigs/cricket_male), its head joint sized as the player's
+    /// head. Written in the background; the status line says how it went.
+    Q_INVOKABLE void exportGltf(const QString& fileUrl, const QString& name);
 
 signals:
     void partsChanged();
@@ -105,6 +112,7 @@ signals:
     void boundsChanged();
     void viewReset();   // The first build of a newly opened player: the view puts its camera back.
     void texturingChanged();
+    void exportingChanged();
     void texturesChanged();
 
 private:
@@ -122,9 +130,10 @@ private:
     int m_player = -1;
     bool m_rll4 = false;   // The editor is Rugby League Live 4's (its rules and textures).
     QHash<QString, QStringList> m_packTextures;   // RLL4: model path -> the textures its texture pack lists.
-    // RLL4's kit pick (the view's own: a player's kit is their team's): kKitDefault = the first of the player's team
-    // kits (m_teamKits, from the editor's playerKits()), kKitTeam + n = team kit n, maker * 1000 + licensed
-    // jersey = that jersey, -1 = the kit model's own texture.
+    // The kit pick (the view's own: a player's kit is their team's): kKitDefault = the first of the player's team
+    // kits (m_teamKits, from the editor's playerKits()), kKitTeam + n = team kit n, -1 = plain. RLL4: maker * 1000 +
+    // licensed jersey = that jersey (-1: the kit model's own texture). RL26: kKitLicensed + n = the game's licensed
+    // kit n (Rl26Character::licensedKits; a team kit gives its options: uniformTop, the colours, ...).
     int m_kit = -2;
     bool m_showCollar = true;   // RLL4: the kit's separate collar / yoke piece (the "Collar Piece" tick box).
     bool m_rll4Database = false;   // RLL4 in the database editor: the fields are named after the game's options.   // RLL4: the kit's separate collar / yoke piece (hidden by default).
@@ -165,6 +174,7 @@ private:
     bool m_texturesDirty = true;
     int m_textureId = 0;
     bool m_texturing = false;
+    bool m_exporting = false;
     int m_loadId = 0;
     bool m_loading = false;
     bool m_firstBuild = true;

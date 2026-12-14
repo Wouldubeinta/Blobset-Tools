@@ -87,7 +87,38 @@ public:
     /// are left out. The surfaces are the shader instances, with their materials (colour texture) in pssgMaterials.
     /// See pssg_mesh.cpp.
     static bool isPssg(const QByteArray& data);
-    bool parsePssg(const QByteArray& data, QString* error = nullptr);
+
+    /// Rugby League Live 2's head and hair morph packs ("heads\\<name>.morphpack", mapped as .meshpack): blend shapes
+    /// for the PSSG head ("heads\\head_base_mesh.model.m3mp") and hair ("heads\\<name>hair_base_mesh.model.m3mp").
+    /// Big endian: u32 count, count x {u32 name hash, u32 offset, u32 size}, then one block per morph target:
+    ///   "FA DE", u16 version (3), u16 ?, u16 mesh record size (42), u16 mesh count
+    ///   mesh records {char name[32] (the PSSG node: "headMesh_LOD0"), u16 vertex count, u16 first position record,
+    ///                 u16 position records, u16 first rotation record, u16 rotation records}
+    ///   then sections {u16 type, u16 record size, u16 count, records}: 0x20 position offsets {u16 vertex,
+    ///   f32 x, y, z} (at weight 1, in the node's space), 0x30 normal rotations {u16 vertex, f32 quaternion x, y, z, w}.
+    /// The name hash is MurmurHash2 (seed 0xDEADBEEF, 4 byte blocks big endian on PS3 / Xbox 360) of
+    /// "<morph>.morph": "head_aglenn" (a player's face), "head_jawwidth" (a creator slider, tier2.morphpack),
+    /// "aglennhair_aglenn" (his hair fitted to his face), "long_01hair_jawwidth" (a hair style following a slider).
+    struct MorphTarget {
+        struct Mesh {
+            QString name;               // The PSSG node it morphs.
+            quint32 vertexCount = 0;    // That node's vertex count (checked before the offsets are used).
+            QList<quint32> vertices;
+            QList<QVector3D> deltas;
+        };
+        quint32 hash = 0;
+        QString name;                   // The morph's name when known (see above), else "0x<hash>".
+        QList<Mesh> meshes;
+    };
+    static bool isMorphPack(const QByteArray& data);
+    static QList<MorphTarget> parseMorphPack(const QByteArray& data, QString* error = nullptr);
+
+    /// `morphTargets`: blend shapes for the scene's nodes (by node id and vertex count), kept in `morphs` by the
+    /// target's name, in display space. Stencil shadow volumes and the lower details of "<name>_LOD<n>" nodes are
+    /// left out when "<name>_LOD0" is there.
+    bool parsePssg(const QByteArray& data, QString* error = nullptr, const QList<MorphTarget>* morphTargets = nullptr);
+    /// Adds another PSSG scene's display data (its submeshes, surfaces, materials and morphs) to this one.
+    void appendMesh(const MeshFile& other);
     QList<Material> pssgMaterials;
     /// Skinned "_vertCol" meshes: RGBA8 per display vertex (hair: R occlusion, G grey mask, A tip mask), white for
     /// the drawn records without; empty when none has them.
@@ -102,6 +133,28 @@ public:
     QHash<QString, Morph> morphs;
     /// displayVertices with the blend shapes added (weight per shape name; positions only).
     QByteArray morphedVertices(const QHash<QString, float>& weights) const;
+
+    /// Skinning (the glTF export's armature): per display vertex `skinInfluences` joint indices and weights (0 - 1),
+    /// empty when the mesh isn't skinned or its skinning isn't known.
+    ///  - RL26 / Rugby 25 skinned models: 5 u16 joint indices per vertex in the model (after the 48 empty bytes), the
+    ///    weights u16 (/ 65535) in the .mdat vertices' padding (+12, +14, +28, +30, +44). RLL4: the same weights, u8
+    ///    indices ("SkinIndex" in the vertex declaration). The indices are joints of the game's rig
+    ///    ("rigs/player_male.rig", RLL4 "rigs/cricket_male.rig": RigFile), which the exporter loads.
+    ///  - PSSG: `joints` is the scene's own skeleton (JOINTNODEs); SkinIndices / SkinWeights index each SKINNODE's
+    ///    SKINJOINT palette, mapped to `joints`. Meshes under a joint that aren't skinned follow that joint.
+    int skinInfluences = 0;
+    QList<quint16> skinJoints;
+    QList<float> skinWeights;
+    struct Joint {
+        QString name;
+        int parent = -1;   // Index into `joints` (parents come first), -1 = a root.
+        // Bind pose relative to the parent: 16 floats, the games' row vector layout (translation last), which is the
+        // same 16 floats as glTF's column major column vector matrices.
+        float local[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        bool hasInverseBind = false;
+        float inverseBind[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    };
+    QList<Joint> joints;
 
     QString formatName;
     QList<Stream> streams;

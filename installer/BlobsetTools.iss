@@ -8,12 +8,17 @@
 ; mods, cli.log) goes to Documents\Blobset Tools, made on first launch (src/core/app_paths.h). Uninstalling
 ; leaves that folder alone.
 ;
+; Installed on another drive than Windows' (D:\Games\Blobset Tools, ...), the "datainapp" task keeps all that in the
+; install folder instead: setup writes portable.txt next to the exe (Blobset Tools' portable mode, which also moves
+; an existing Documents\Blobset Tools over on its first start) and lets users write to the install folder. Running
+; setup again without the task removes portable.txt, and Blobset Tools moves the data back to Documents.
+;
 ; Games page: the player ticks the games they own and setup writes GameSelectionInfo.xml with only those
 ; (Blobset Tools lists only them, seeds only their profiles and sets up Vortex only for them). Run setup again to
 ; change the list. Silent installs: /GAMES="Cricket 24|AFL 26" (the <FolderName>s), otherwise the previous choice.
 
 #ifndef AppVersion
-  #define AppVersion "2.1.10.73"
+  #define AppVersion "2.1.10.85"
 #endif
 #ifndef StageDir
   #define StageDir "stage"
@@ -65,6 +70,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "vortex"; Description: "Set up Vortex Mod Manager support for the PC games I picked (Vortex must be installed)"; GroupDescription: "Mod managers:"; Flags: unchecked
+; Only offered when the install folder isn't on Windows' drive (C:).
+Name: "datainapp"; Description: "Keep my settings, game profiles, mods and backups in the install folder (instead of Documents\Blobset Tools)"; GroupDescription: "Data folder:"; Check: NotOnSystemDrive
+
+[Dirs]
+; Blobset Tools writes its data next to the exe with the datainapp task: users need to be able to (Program Files
+; folders are read only for them).
+Name: "{app}"; Permissions: users-modify; Tasks: datainapp
 
 [InstallDelete]
 ; Left over by older builds (the exe only uses the FFmpeg DLLs in lib).
@@ -84,8 +96,10 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\{#AppExe},\GameSelectionI
 Source: "{#StageDir}\GameSelectionInfo.xml"; Flags: dontcopy
 
 [UninstallDelete]
-; Written by setup, so the uninstaller doesn't know it otherwise.
+; Written by setup, so the uninstaller doesn't know it otherwise. (With the datainapp task, the games folder and
+; Settings.ini stay, like Documents\Blobset Tools does.)
 Type: files; Name: "{app}\GameSelectionInfo.xml"
+Type: files; Name: "{app}\portable.txt"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -97,7 +111,7 @@ Filename: "{app}\{#AppExe}"; Parameters: "--install-vortex-extensions --quiet"; 
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Messages]
-FinishedLabel=Setup has finished installing [name] on your computer.%n%nYour settings, game profiles, mods and backups are kept in Documents\Blobset Tools (Options > Open Data Folder in Blobset Tools). Run setup again any time to change your games.
+FinishedLabel=Setup has finished installing [name] on your computer.%n%nYour settings, game profiles, mods and backups are kept in Documents\Blobset Tools, or in the install folder when you chose that (Options > Open Data Folder in Blobset Tools). Run setup again any time to change your games.
 
 [Code]
 var
@@ -107,6 +121,21 @@ var
   ModFolder: TArrayOfString;   // its <ModFolder>
   FolderName: TArrayOfString;  // its <FolderName>
   GameName: TArrayOfString;     // its <Name>
+
+// The install folder is on another drive than Windows' (where Documents usually is too).
+function NotOnSystemDrive: Boolean;
+begin
+  Result := CompareText(ExtractFileDrive(ExpandConstant('{app}')), ExtractFileDrive(ExpandConstant('{sys}'))) <> 0;
+end;
+
+// Where Blobset Tools keeps its data, as setup leaves it.
+function DataFolderText: String;
+begin
+  if NotOnSystemDrive and WizardIsTaskSelected('datainapp') then
+    Result := ExpandConstant('{app}') + ' (the install folder)'
+  else
+    Result := 'Documents\Blobset Tools (made the first time Blobset Tools starts)';
+end;
 
 function IsWanted(const ModF, FolderF, Wanted: String): Boolean;
 begin
@@ -263,8 +292,26 @@ begin
   Result := MemoDirInfo + NewLine + NewLine + 'Your games:' + NewLine + Games;
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo + NewLine;
-  Result := Result + NewLine + 'Settings, game profiles, mods and backups:' + NewLine + Space +
-    'Documents\Blobset Tools (made the first time Blobset Tools starts)';
+  Result := Result + NewLine + 'Settings, game profiles, mods and backups:' + NewLine + Space + DataFolderText;
+end;
+
+// portable.txt next to the exe: Blobset Tools keeps its data in the install folder (datainapp). Without the task
+// (offered on other drives than Windows' only) it's removed, so the data goes back to Documents.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Marker: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  Marker := ExpandConstant('{app}\portable.txt');
+  if NotOnSystemDrive and WizardIsTaskSelected('datainapp') then
+  begin
+    if not SaveStringToFile(Marker, 'Blobset Tools keeps its settings, game profiles, mods and backups in this folder ' +
+      '(set by setup). Delete this file to keep them in Documents\Blobset Tools instead.' + #13#10, False) then
+      MsgBox('Could not write ' + Marker + ': Blobset Tools will keep its data in Documents\Blobset Tools.', mbError, MB_OK);
+  end
+  else if NotOnSystemDrive and FileExists(Marker) then
+    DeleteFile(Marker);
 end;
 
 // GameSelectionInfo.xml with only the ticked games, in the order of the full list.

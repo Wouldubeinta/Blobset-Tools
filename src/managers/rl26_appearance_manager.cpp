@@ -11,6 +11,10 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QSaveFile>
 #include <QMap>
 #include <QMutex>
 #include <QRegularExpression>
@@ -335,7 +339,7 @@ void Rl26AppearanceManager::open(QObject* editor, int player) {
     m_texturesDirty = true;
     m_kit = -2;
     m_teamKits.clear();
-    if (m_rll4 && player >= 0 && editor->metaObject()->indexOfMethod("playerKits(int)") >= 0)
+    if (editor && player >= 0 && editor->metaObject()->indexOfMethod("playerKits(int)") >= 0)
         QMetaObject::invokeMethod(editor, "playerKits", Qt::DirectConnection, Q_RETURN_ARG(QVariantList, m_teamKits),
                                   Q_ARG(int, player));
     if (!editor || player < 0) {
@@ -452,8 +456,7 @@ void Rl26AppearanceManager::readFields() {
         }
     }
 
-    if (m_rll4)
-        applyKit();
+    applyKit();
 
     // What the view shows: the editor's items, with the game's item lists as choices and sliders marked.
     const int sex = int(m_options.value(u"sex"_s, 0));
@@ -517,7 +520,7 @@ void Rl26AppearanceManager::readFields() {
             m_groups.append(group);
         m_fields.append(f);
     }
-    if (m_rll4 && !m_fields.isEmpty()) {
+    if (!m_fields.isEmpty()) {
         // The kit pick: first in the kit group (the boots' fields), else its own group at the end.
         const QVariantMap kit = kitField();
         const QString group = kit.value(u"group"_s).toString();
@@ -528,9 +531,10 @@ void Rl26AppearanceManager::readFields() {
                 break;
             }
         m_fields.insert(at, kit);
-        m_fields.insert(at + 1, QVariantMap{{u"key"_s, u"@collar"_s}, {u"name"_s, u"kitCollar"_s},
-                                            {u"label"_s, u"Collar Piece"_s}, {u"group"_s, group}, {u"kind"_s, u"bool"_s},
-                                            {u"control"_s, u"bool"_s}, {u"value"_s, m_showCollar}, {u"model"_s, true}});
+        if (m_rll4)
+            m_fields.insert(at + 1, QVariantMap{{u"key"_s, u"@collar"_s}, {u"name"_s, u"kitCollar"_s},
+                                                {u"label"_s, u"Collar Piece"_s}, {u"group"_s, group}, {u"kind"_s, u"bool"_s},
+                                                {u"control"_s, u"bool"_s}, {u"value"_s, m_showCollar}, {u"model"_s, true}});
         if (!m_groups.contains(group))
             m_groups.append(group);
     }
@@ -540,6 +544,7 @@ void Rl26AppearanceManager::readFields() {
 namespace {
 constexpr int kKitDefault = -2;
 constexpr int kKitTeam = 1000000;
+constexpr int kKitLicensed = 2000000;   // RL26: + the licensed kit's index.
 } // namespace
 
 void Rl26AppearanceManager::applyKit() {
@@ -548,6 +553,27 @@ void Rl26AppearanceManager::applyKit() {
     int kit = m_kit;
     if (kit == kKitDefault)
         kit = m_teamKits.isEmpty() ? -1 : kKitTeam;
+    if (!m_rll4) {
+        // RL26: the kit's options (the team's uniformTop / Bottom / Socks, pattern and colours) over the player's.
+        const QStringList own = m_options.keys();
+        for (const QString& k : own)
+            if (Rl26Character::isKitOption(k))
+                m_options.remove(k);
+        if (kit >= kKitLicensed) {
+            const QList<Rl26Character::Kit>& kits = Rl26Character::licensedKits();
+            if (kit - kKitLicensed < kits.size()) {
+                const Rl26Character::Options& o = kits.at(kit - kKitLicensed).options;
+                for (auto it = o.cbegin(); it != o.cend(); ++it)
+                    m_options.insert(it.key(), it.value());
+            }
+        } else if (kit >= kKitTeam) {
+            const QVariantMap o = m_teamKits.value(kit - kKitTeam).toMap().value(u"options"_s).toMap();
+            for (auto it = o.cbegin(); it != o.cend(); ++it)
+                if (Rl26Character::isKitOption(it.key()))
+                    m_options.insert(it.key(), it.value().toDouble());
+        }
+        return;
+    }
     if (kit < 0)
         return;
     if (kit >= kKitTeam) {
@@ -578,14 +604,26 @@ QVariantMap Rl26AppearanceManager::kitField() const {
         }
     }
     QVariantList choices;
-    for (qsizetype i = 0; i < m_teamKits.size(); ++i) {
+    if (!m_rll4) {
+        // RL26: the player's teams' kits, plain, then every licensed kit of the player's sex.
+        for (qsizetype i = 0; i < m_teamKits.size(); ++i)
+            choices.append(QVariantMap{{u"value"_s, kKitTeam + int(i)}, {u"text"_s, m_teamKits.at(i).toMap().value(u"name"_s)}});
+        choices.append(QVariantMap{{u"value"_s, -1}, {u"text"_s, u"Plain"_s}});
+        const int sex = int(m_options.value(u"sex"_s, 0));
+        const QList<Rl26Character::Kit>& kits = Rl26Character::licensedKits();
+        for (qsizetype i = 0; i < kits.size(); ++i)
+            if (kits.at(i).sex == sex)
+                choices.append(QVariantMap{{u"value"_s, kKitLicensed + int(i)}, {u"text"_s, u"Game kit: "_s + kits.at(i).name}});
+    }
+    for (qsizetype i = 0; m_rll4 && i < m_teamKits.size(); ++i) {
         const QVariantMap k = m_teamKits.at(i).toMap();
         const bool custom = k.value(u"licensed"_s).toInt() == 0;
         choices.append(QVariantMap{{u"value"_s, kKitTeam + int(i)},
                                    {u"text"_s, k.value(u"name"_s).toString() + (custom ? u" (custom design: team colour)"_s : QString())}});
     }
-    choices.append(QVariantMap{{u"value"_s, -1}, {u"text"_s, u"Plain (the kit model's own)"_s}});
-    for (const Rll4Lists::Choice& maker : Rll4Lists::manufacturers()) {
+    if (m_rll4)
+        choices.append(QVariantMap{{u"value"_s, -1}, {u"text"_s, u"Plain (the kit model's own)"_s}});
+    for (const Rll4Lists::Choice& maker : m_rll4 ? Rll4Lists::manufacturers() : QList<Rll4Lists::Choice>()) {
         const QString makerName = QString::fromUtf8(maker.name);
         for (const Rll4Lists::Choice& j : Rll4Lists::licensedJerseys(maker.value))
             choices.append(QVariantMap{{u"value"_s, maker.value * 1000 + j.value},
@@ -1136,6 +1174,232 @@ void Rl26AppearanceManager::startTextures() {
             self->m_texturing = false;
             emit self->texturingChanged();
             emit self->texturesChanged();   // The parts stay: their materials pick the new textures up.
+        }, Qt::QueuedConnection);
+    });
+}
+
+// ---- glTF export ----------------------------------------------------------------------------------------------
+
+void Rl26AppearanceManager::exportGltf(const QString& fileUrl, const QString& name) {
+    if (m_exporting || m_partList.isEmpty())
+        return;
+    QString path = fileUrl.startsWith(u"file:"_s, Qt::CaseInsensitive) ? QUrl(fileUrl).toLocalFile() : fileUrl;
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(u".glb"_s, Qt::CaseInsensitive))
+        path += u".glb"_s;
+
+    // What's shown, gathered here (the export runs in the background): each model's parts as drawn, with the files of
+    // their built textures.
+    struct PartJob {
+        QString material;
+        QList<int> submeshes;
+        QColor colour;
+        float gloss = 0.4f;
+        QString style;
+        int alpha = 0;   // Rl26SkinCompositor::Alpha: 0 opaque, 1 cut out, 2 blended.
+        QString colourFile, normalFile, roughFile;
+        bool noCollar = false;
+    };
+    struct ModelJob {
+        QString slot, path;
+        std::shared_ptr<const MeshFile> mesh;
+        QList<PartJob> parts;
+    };
+    const auto localFile = [](const QString& url) { return url.isEmpty() ? QString() : QUrl(url).toLocalFile(); };
+    QList<ModelJob> models;
+    for (const auto& [slot, modelPath] : std::as_const(m_models)) {
+        const std::shared_ptr<const MeshFile> mesh = m_cache.value(modelPath);
+        if (!mesh)
+            continue;
+        ModelJob model{slot, modelPath, mesh, {}};
+        QMap<int, QList<int>> bySurface;
+        for (qsizetype s = 0; s < mesh->submeshes.size(); ++s)
+            bySurface[mesh->submeshes.at(s).surface].append(int(s));
+        for (auto group = bySurface.cbegin(); group != bySurface.cend(); ++group) {
+            const QString material = mesh->surfaces.value(group.key());
+            const QString key = u"%1|%2|%3"_s.arg(slot).arg(group.key()).arg(material);
+            const auto part = std::find_if(m_partList.cbegin(), m_partList.cend(), [&key](const Part& p) { return p.key == key; });
+            if (part == m_partList.cend())
+                continue;   // Not drawn (the eyes' clear coat, an empty cap, ...).
+            PartJob job;
+            job.material = material;
+            job.submeshes = group.value();
+            job.colour = part->colour;
+            job.gloss = part->texture.gloss;
+            job.style = part->texture.style;
+            job.alpha = m_textureAlpha.value(key, 0);
+            job.colourFile = localFile(m_textureUrl.value(key));
+            job.normalFile = localFile(m_textureNormal.value(key));
+            job.roughFile = localFile(m_textureRough.value(key));
+            job.noCollar = m_rll4 && slot == u"top"_s && !m_showCollar;
+            model.parts.append(job);
+        }
+        if (!model.parts.isEmpty())
+            models.append(model);
+    }
+    if (models.isEmpty()) {
+        setStatus(false, u"There's nothing to export yet."_s);
+        return;
+    }
+    const QHash<QString, float> weights = m_rll4 ? Rll4Character::shapeWeights(m_options) : Rl26Character::shapeWeights(m_options);
+    const double headSize = m_rll4 ? Rll4Character::optionValue(u"headSize"_s, m_options)
+                                   : Rl26Character::optionValue(u"headSize"_s, m_options);
+    const float headScale = 1.0f + float(headSize - 0.5) * 0.2f;
+    const MeshTextureExport::Context context = MeshTextureExport::currentContext();
+    const bool rll4 = m_rll4;
+    const QString title = name.isEmpty() ? QFileInfo(path).completeBaseName() : name;
+
+    m_exporting = true;
+    emit exportingChanged();
+    setStatus(true, u"Exporting %1..."_s.arg(QFileInfo(path).fileName()));
+    const QPointer<Rl26AppearanceManager> self(this);
+    (void)QtConcurrent::run([self, path, title, models, weights, headScale, context, rll4]() {
+        Gltf::Scene scene;
+        scene.name = title.toStdString();
+        scene.extras = {{"exporter", "Blobset Tools 3D Player Appearance Editor"},
+                        {"game", rll4 ? "Rugby League Live 4" : "Rugby League 26"}};
+
+        // The armature: the game's rig, the head joint sized as the player's head.
+        int highest = 0;
+        for (const ModelJob& model : models)
+            for (const quint16 j : model.mesh->skinJoints)
+                highest = std::max(highest, int(j));
+        Gltf::Skin skin;
+        const bool rigged = MeshTextureExport::loadRig(context, highest, &skin);
+        if (rigged) {
+            for (Gltf::Joint& joint : skin.joints)
+                if (joint.name == "Head")
+                    joint.poseScale = headScale;
+            scene.skins.push_back(skin);
+        }
+
+        // Textures: the PNGs built for the view (each file once per way it's used).
+        QHash<QString, int> images;
+        const auto image = [&](const QString& file, bool metalRough) -> int {
+            if (file.isEmpty())
+                return -1;
+            const QString key = (metalRough ? u"mr|"_s : u"|"_s) + file;
+            if (images.contains(key))
+                return images.value(key);
+            images.insert(key, -1);
+            QByteArray png;
+            if (metalRough) {
+                // The view's "rough" maps: R roughness, G occlusion. glTF: R occlusion, G roughness, B metalness.
+                QImage in(file);
+                if (in.isNull())
+                    return -1;
+                in = in.convertToFormat(QImage::Format_RGBA8888);
+                for (int y = 0; y < in.height(); ++y) {
+                    uchar* p = in.scanLine(y);
+                    for (int x = 0; x < in.width(); ++x, p += 4) {
+                        const uchar rough = p[0];
+                        p[0] = p[1];
+                        p[1] = rough;
+                        p[2] = 0;
+                        p[3] = 255;
+                    }
+                }
+                png = MeshTextureExport::pngBytes(in);
+            } else {
+                QFile f(file);
+                if (!f.open(QIODevice::ReadOnly))
+                    return -1;
+                png = f.readAll();
+            }
+            Gltf::Image out;
+            out.name = (QFileInfo(file).completeBaseName() + (metalRough ? u"_mr"_s : QString())).toStdString();
+            out.data.assign(png.constBegin(), png.constEnd());
+            scene.images.push_back(std::move(out));
+            images.insert(key, int(scene.images.size()) - 1);
+            return int(scene.images.size()) - 1;
+        };
+
+        int shapes = 0;
+        for (const ModelJob& model : models) {
+            const MeshFile& mesh = *model.mesh;
+            Gltf::Mesh out = MeshTextureExport::gltfMesh(mesh, model.slot, weights);
+            out.extras = {{"model", model.path.toStdString()}};
+            if (rigged && out.influences > 0) {
+                out.skin = 0;
+            } else {
+                out.influences = 0;
+                out.joints.clear();
+                out.weights.clear();
+            }
+            for (const PartJob& part : model.parts) {
+                QByteArray indices;
+                for (const int s : part.submeshes) {
+                    const MeshFile::Submesh& sub = mesh.submeshes.at(s);
+                    indices += mesh.displayIndices.mid(qsizetype(sub.indexStart) * 4, qsizetype(sub.indexCount) * 4);
+                }
+                if (part.noCollar)
+                    indices = withoutCollar(mesh, indices);
+                Gltf::Primitive primitive;
+                const auto* index = reinterpret_cast<const quint32*>(indices.constData());
+                primitive.indices.assign(index, index + indices.size() / 4);
+
+                Gltf::Material material;
+                material.name = (model.slot + u'_' + part.material).toStdString();
+                material.extras = {{"slot", model.slot.toStdString()}, {"surface", part.material.toStdString()},
+                                   {"style", part.style.toStdString()}};
+                material.baseColorTexture.image = image(part.colourFile, false);
+                if (material.baseColorTexture.image < 0) {
+                    material.baseColor[0] = float(part.colour.redF());
+                    material.baseColor[1] = float(part.colour.greenF());
+                    material.baseColor[2] = float(part.colour.blueF());
+                }
+                material.alpha = part.alpha == 1   ? Gltf::Material::Alpha::Mask
+                                 : part.alpha == 2 ? Gltf::Material::Alpha::Blend
+                                                   : Gltf::Material::Alpha::Opaque;
+                material.doubleSided = part.alpha != 0 || part.style == u"hair"_s || part.style == u"lash"_s;
+                material.normalTexture.image = image(part.normalFile, false);
+                const int mr = image(part.roughFile, true);
+                if (mr >= 0) {
+                    material.metallicRoughnessTexture.image = mr;
+                    material.occlusionTexture.image = mr;
+                    material.metallic = 1.0f;
+                    material.roughness = 1.0f;
+                } else {
+                    material.metallic = 0.0f;
+                    material.roughness = std::clamp(0.3f + 0.75f * (1.0f - part.gloss), 0.15f, 1.0f);
+                }
+                primitive.material = int(scene.materials.size());
+                scene.materials.push_back(material);
+                out.primitives.push_back(std::move(primitive));
+            }
+            shapes += int(out.morphs.size());
+            scene.meshes.push_back(std::move(out));
+        }
+
+        std::string error;
+        const std::vector<uint8_t> glb = Gltf::toGlb(scene, &error);
+        bool ok = !glb.empty();
+        QString message;
+        if (ok) {
+            QSaveFile file(path);
+            ok = file.open(QIODevice::WriteOnly)
+                 && file.write(reinterpret_cast<const char*>(glb.data()), qint64(glb.size())) == qint64(glb.size())
+                 && file.commit();
+            message = ok ? u"Exported %1: %2 part(s), %3 texture(s), %4 shape key(s), %5."_s
+                               .arg(QDir::toNativeSeparators(path))
+                               .arg(scene.meshes.size())
+                               .arg(scene.images.size())
+                               .arg(shapes)
+                               .arg(rigged ? u"armature %1 (%2 joints)"_s.arg(QString::fromStdString(skin.name)).arg(skin.joints.size())
+                                           : u"no armature (the game's rig wasn't found)"_s)
+                         : u"Could not write %1: %2"_s.arg(QDir::toNativeSeparators(path), file.errorString());
+        } else {
+            message = u"Could not build the glTF: "_s + QString::fromStdString(error);
+        }
+        QMetaObject::invokeMethod(qApp, [self, ok, message]() {
+            if (!self)
+                return;
+            self->m_exporting = false;
+            emit self->exportingChanged();
+            self->setStatus(ok, message);
+            if (AppOrchestrator* orchestrator = AppOrchestrator::instance())
+                emit orchestrator->uiConsoleUpdate(u"3D Appearance Editor: "_s + message);
         }, Qt::QueuedConnection);
     });
 }

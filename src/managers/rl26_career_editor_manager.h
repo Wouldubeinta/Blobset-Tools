@@ -142,6 +142,8 @@ public:
     // --- Jerseys (paTeamVisualConfig, up to 20) ------------------------------------------------------------------------
     Q_INVOKABLE QVariantMap jerseys(int team) const;
     Q_INVOKABLE QVariantList jerseyFields(int team, int uniform) const;
+    // The 3D view's kit pick: the kits of the teams the player is in, with their kit options (uniformTop, ...).
+    Q_INVOKABLE QVariantList playerKits(int player) const;
     Q_INVOKABLE bool setJerseyField(int team, const QString& key, const QVariant& value);
     Q_INVOKABLE bool setJerseySlot(int, int, int) { return false; }
     Q_INVOKABLE int addJersey(int, int) { return -1; }

@@ -8,6 +8,7 @@
 #include "dds_processor.h"
 #include "gcm_texture.h"
 #include "hash_utility.h"
+#include "rig_file.h"
 #include "package_stream.h"
 #include "txpk_file.h"
 #include "x360_texture.h"
@@ -18,6 +19,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QImage>
+#include <QMap>
 #include <QMutex>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -27,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <atomic>
 
 #include <stdexcept>
@@ -377,6 +380,48 @@ bool writeFile(const QString& path, const QByteArray& data, QString* error) {
     return false;
 }
 
+// Rugby League 26's skinned character parts name only their materials ("head_mat", "eyes_mat", ...): the game picks
+// their textures at run time (assetmap.lua's layers). A player's head ("characters/heads/models/<head>/<head>") has
+// its own scanned textures, "characters/heads/textures/<head>_col_<1 - 4>" (sizes, 1 the largest: "_2" is used, like
+// the game's), for head_mat and head_wrinkle_mat; eyelashes_mat gets the eyelash strand. The eyes are built from the
+// player's appearance (eye colour), so they stay untextured here, like the other parts' materials.
+QList<MeshFile::Material> skinnedMaterials(const MeshFile& mesh, const QString& base,
+                                           const MeshTextureExport::Context& context) {
+    const auto present = [&](const QString& path) {
+        BlobsetEntry entry;
+        return context.valid && BlobsetEntryRegistry::findEntry(keyOfAsset(context, path, u"texture"_s), entry);
+    };
+    static const QRegularExpression headModel(u"^characters/heads/models/([^/]+)/\\1$"_s);
+    const QString head = headModel.match(base).captured(1);
+    QString headColour;
+    if (!head.isEmpty())
+        for (const QString& level : {u"_2"_s, u"_1"_s, u"_3"_s, u"_4"_s})
+            if (const QString path = u"characters/heads/textures/"_s + head + u"_col"_s + level; present(path)) {
+                headColour = path;
+                break;
+            }
+    const QString lashes = u"characters/hair/textures/eyelashstrand_straight_col"_s;
+
+    QList<MeshFile::Material> out;
+    QStringList seen;
+    for (const QString& surface : mesh.surfaces) {
+        if (surface.isEmpty() || seen.contains(surface, Qt::CaseInsensitive))
+            continue;
+        seen.append(surface);
+        MeshFile::Material material;
+        material.name = surface;
+        const QString name = surface.toLower();
+        if ((name == u"head_mat"_s || name == u"head_wrinkle_mat"_s) && !headColour.isEmpty()) {
+            material.maps.append({u"col_map"_s, headColour});
+        } else if (name == u"eyelashes_mat"_s && !head.isEmpty() && present(lashes)) {
+            material.maps.append({u"col_map"_s, lashes});
+            material.punchthrough = true;   // Strands: alpha tested.
+        }
+        out.append(material);
+    }
+    return out;
+}
+
 // The materials: in the mesh (V4), else the model's .material.mat.
 QList<MeshFile::Material> loadMaterials(const MeshFile& mesh, const QString& base,
                                         const MeshTextureExport::Context& context) {
@@ -389,6 +434,8 @@ QList<MeshFile::Material> loadMaterials(const MeshFile& mesh, const QString& bas
         if (readAsset(context, keyOfAsset(context, base, u"material"_s), &data, &mainSize, false))
             materials = MeshFile::parseMaterials(data);
     }
+    if (materials.isEmpty() && mesh.skinned)   // RL26's character parts: see skinnedMaterials().
+        materials = skinnedMaterials(mesh, base, context);
     return materials;
 }
 
@@ -679,4 +726,304 @@ MeshTextureExport::Look MeshTextureExport::resolveLook(const MeshFile& mesh, con
             distinct.insert(file);
     look.found = int(distinct.size());
     return look;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// glTF 2.0
+// ---------------------------------------------------------------------------------------------------------------
+
+QByteArray MeshTextureExport::pngBytes(const QImage& image) {
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
+
+QImage MeshTextureExport::gltfMetalRough(const QImage& mat) {
+    QImage out = mat.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < out.height(); ++y) {
+        uchar* p = out.scanLine(y);
+        for (int x = 0; x < out.width(); ++x, p += 4) {
+            // The viewer's mapping of gloss to roughness (satin cloth / skin, not wet).
+            const float gloss = p[1] / 255.0f;
+            const float rough = std::clamp(0.3f + 0.75f * (1.0f - gloss), 0.15f, 1.0f);
+            const uchar metal = p[0], occlusion = p[2];
+            p[0] = occlusion;
+            p[1] = uchar(std::lround(rough * 255.0f));
+            p[2] = metal;
+            p[3] = 255;
+        }
+    }
+    return out;
+}
+
+QImage MeshTextureExport::gltfNormal(const QImage& normal) {
+    QImage out = normal.convertToFormat(QImage::Format_RGBA8888);
+    qint64 swizzled = 0, total = 0;
+    for (int y = 0; y < out.height(); y += 4) {
+        const uchar* p = out.constScanLine(y);
+        for (int x = 0; x < out.width(); x += 4, ++total)
+            swizzled += p[x * 4] > 250 && p[x * 4 + 2] > 250;
+    }
+    const bool rebuild = total > 0 && swizzled * 10 >= total * 9;   // "DXT5nm": X in alpha, Y in green.
+    for (int y = 0; y < out.height(); ++y) {
+        uchar* p = out.scanLine(y);
+        for (int x = 0; x < out.width(); ++x, p += 4) {
+            if (rebuild) {
+                const float nx = p[3] / 127.5f - 1.0f, ny = p[1] / 127.5f - 1.0f;
+                const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
+                p[0] = p[3];
+                p[2] = uchar(std::lround((nz * 0.5f + 0.5f) * 255.0f));
+            }
+            p[3] = 255;
+        }
+    }
+    return out;
+}
+
+Gltf::Mesh MeshTextureExport::gltfMesh(const MeshFile& mesh, const QString& name,
+                                       const QHash<QString, float>& morphWeights, const QByteArray& base) {
+    Gltf::Mesh out;
+    out.name = name.toStdString();
+    const QByteArray& vertices = base.size() == mesh.displayVertices.size() ? base : mesh.displayVertices;
+    const qsizetype count = vertices.size() / MeshFile::kDisplayStride;
+    const auto* v = reinterpret_cast<const float*>(vertices.constData());
+    out.positions.reserve(size_t(count) * 3);
+    out.normals.reserve(size_t(count) * 3);
+    out.uv0.reserve(size_t(count) * 2);
+    for (qsizetype k = 0; k < count; ++k) {
+        const float* p = v + k * 8;
+        out.positions.insert(out.positions.end(), {p[0], p[1], p[2]});
+        out.normals.insert(out.normals.end(), {p[3], p[4], p[5]});
+        out.uv0.insert(out.uv0.end(), {p[6], p[7]});   // V top down, as the textures' rows: glTF's own.
+    }
+    if (!mesh.hasUv)
+        out.uv0.clear();
+    if (mesh.displayUv2.size() == count * 2 * qsizetype(sizeof(float))) {
+        const auto* uv = reinterpret_cast<const float*>(mesh.displayUv2.constData());
+        out.uv1.assign(uv, uv + count * 2);
+    }
+    // The skinned parts' "vertex colours" are masks (hair: R occlusion, G grey mask, A tip mask), not colours.
+    if (mesh.vertexColours.size() == count * 4)
+        out.masks.assign(mesh.vertexColours.constBegin(), mesh.vertexColours.constEnd());
+    if (mesh.skinInfluences > 0 && mesh.skinJoints.size() == count * mesh.skinInfluences
+        && mesh.skinWeights.size() == count * mesh.skinInfluences) {
+        out.influences = mesh.skinInfluences;
+        out.joints.assign(mesh.skinJoints.constBegin(), mesh.skinJoints.constEnd());
+        out.weights.assign(mesh.skinWeights.constBegin(), mesh.skinWeights.constEnd());
+    }
+    // Blend shapes, sorted by name (the shape keys' order in Blender).
+    QStringList names = mesh.morphs.keys();
+    names.sort(Qt::CaseInsensitive);
+    for (const QString& morphName : std::as_const(names)) {
+        const MeshFile::Morph& morph = mesh.morphs[morphName];
+        Gltf::MorphTarget target;
+        target.name = morphName.toStdString();
+        target.weight = morphWeights.value(morphName, 0.0f);
+        for (qsizetype i = 0; i < morph.vertices.size() && i < morph.deltas.size(); ++i) {
+            target.vertices.push_back(morph.vertices.at(i));
+            const QVector3D& d = morph.deltas.at(i);
+            target.deltas.insert(target.deltas.end(), {d.x(), d.y(), d.z()});
+        }
+        out.morphs.push_back(std::move(target));
+    }
+    return out;
+}
+
+bool MeshTextureExport::loadRig(const Context& context, int highestJoint, Gltf::Skin* skin) {
+    for (const QString& rig : {u"rigs/player_male"_s, u"rigs/cricket_male"_s, u"rigs/player_female"_s}) {
+        RigFile file;
+        if (!file.parse(readAssetData(context, rig, u"rig"_s)) || file.joints.size() <= highestJoint)
+            continue;
+        skin->name = rig.section(u'/', -1).toStdString();
+        skin->joints.clear();
+        for (const RigFile::Joint& j : std::as_const(file.joints)) {
+            Gltf::Joint joint;
+            joint.name = j.name.toStdString();
+            joint.parent = j.parent;
+            std::memcpy(joint.local, j.local, sizeof joint.local);
+            skin->joints.push_back(joint);
+        }
+        return true;
+    }
+    return false;
+}
+
+MeshTextureExport::Result MeshTextureExport::exportGltf(const MeshFile& mesh, const QString& meshPath,
+                                                        const QString& outDir, const QString& baseName,
+                                                        const Context& context,
+                                                        const QHash<QString, float>& morphWeights,
+                                                        const Progress& progress) {
+    Result result;
+    const QString base = modelBase(meshPath);
+    const QList<MeshFile::Material> materials = loadMaterials(mesh, base, context);
+    const QList<int> submeshMaterial = submeshMaterials(mesh, materials);
+
+    QStringList wanted;
+    QSet<int> used(submeshMaterial.cbegin(), submeshMaterial.cend());
+    for (const int index : std::as_const(used))
+        if (index >= 0)
+            for (const auto& entry : materials[index].maps)
+                wanted.append(entry.second);
+    const Fetched fetched = fetchTextures(wanted, context, base, 0, progress, nullptr);
+    if (progress)
+        progress(1.0, u"Writing the glTF"_s);
+
+    Gltf::Scene scene;
+    scene.name = baseName.toStdString();
+    scene.extras = {{"source", meshPath.toStdString()}, {"format", mesh.formatName.toStdString()},
+                    {"exporter", "Blobset Tools Mesh Viewer"}};
+
+    // Textures: each picture once per way it's used (as it is, as a metallic / roughness map, as a normal map).
+    QHash<QString, int> imageIndex;
+    QStringList missing = fetched.missing;
+    const bool v4 = context.version == int(CoreDefs::BlobsetVersion::V4);
+    const auto image = [&](const QString& texturePath, const QString& use) -> int {
+        const QString path = normalizeTexturePath(texturePath);
+        const QString key = use + u'|' + path;
+        if (imageIndex.contains(key))
+            return imageIndex.value(key);
+        imageIndex.insert(key, -1);
+        QImage picture = fetched.images.value(path);
+        if (picture.isNull())
+            return -1;
+        if (use == u"mr"_s)
+            picture = gltfMetalRough(picture);
+        else if (use == u"normal"_s)
+            picture = gltfNormal(picture);
+        Gltf::Image out;
+        out.name = (path.section(u'/', -1) + (use == u"colour"_s ? QString() : QString(u'_') + use)).toStdString();
+        const QByteArray png = pngBytes(picture);
+        out.data.assign(png.constBegin(), png.constEnd());
+        scene.images.push_back(std::move(out));
+        imageIndex.insert(key, int(scene.images.size()) - 1);
+        return int(scene.images.size()) - 1;
+    };
+
+    QHash<int, int> gltfMaterial;   // Material index -> glTF material.
+    QSet<QString> materialNames;
+    for (qsizetype m = 0; m < materials.size(); ++m) {
+        if (!used.contains(int(m)))
+            continue;
+        const MeshFile::Material& material = materials[m];
+        Gltf::Material out;
+        QString name = material.name.section(u'/', -1);
+        if (name.isEmpty())
+            name = u"material"_s;
+        QString unique = name;
+        for (int n = 2; materialNames.contains(unique.toLower()); ++n)
+            unique = name + u'_' + QString::number(n);
+        materialNames.insert(unique.toLower());
+        out.name = unique.toStdString();
+        out.extras.push_back({"surface", material.name.toStdString()});
+        if (!material.shader.isEmpty())
+            out.extras.push_back({"shader", material.shader.toStdString()});
+        for (const auto& entry : material.maps)
+            out.extras.push_back({entry.first.toStdString(), entry.second.toStdString()});
+
+        const QString colour = colourMap(material);
+        if (!colour.isEmpty()) {
+            out.baseColorTexture.image = image(colour, u"colour"_s);
+            if (material.punchthrough && out.baseColorTexture.image >= 0
+                && hasTransparency(fetched.images.value(normalizeTexturePath(colour)))) {
+                out.alpha = Gltf::Material::Alpha::Mask;
+                out.doubleSided = true;
+            }
+        }
+        if (const QString normal = material.map(u"nrm_map"_s); !normal.isEmpty())
+            out.normalTexture.image = image(normal, u"normal"_s);
+        if (const QString mat = material.map(u"mat_map"_s); !mat.isEmpty() && v4) {
+            const int mr = image(mat, u"mr"_s);
+            if (mr >= 0) {
+                out.metallicRoughnessTexture.image = mr;
+                out.occlusionTexture.image = mr;   // R: occlusion.
+                out.metallic = 1.0f;
+                out.roughness = 1.0f;
+            }
+        }
+        if (const QString light = material.map(u"light_map"_s); !light.isEmpty() && out.occlusionTexture.image < 0
+            && !mesh.displayUv2.isEmpty()) {
+            out.occlusionTexture.image = image(light, u"colour"_s);   // The stadium's baked lighting.
+            out.occlusionTexture.texCoord = 1;
+        }
+        gltfMaterial.insert(int(m), int(scene.materials.size()));
+        scene.materials.push_back(out);
+    }
+
+    // The mesh: one primitive per material (the morph pack's shown shape is its sliders' weights on the base).
+    Gltf::Mesh out = gltfMesh(mesh, baseName, morphWeights);
+    QMap<int, std::vector<quint32>> byMaterial;
+    const auto* indices = reinterpret_cast<const quint32*>(mesh.displayIndices.constData());
+    for (qsizetype s = 0; s < mesh.submeshes.size(); ++s) {
+        const MeshFile::Submesh& sub = mesh.submeshes.at(s);
+        std::vector<quint32>& list = byMaterial[gltfMaterial.value(submeshMaterial.value(s, -1), -1)];
+        for (quint32 i = 0; i < sub.indexCount && qsizetype(sub.indexStart + i) < mesh.displayIndices.size() / 4; ++i)
+            list.push_back(indices[sub.indexStart + i]);
+    }
+    for (auto it = byMaterial.cbegin(); it != byMaterial.cend(); ++it) {
+        Gltf::Primitive primitive;
+        primitive.indices = it.value();
+        primitive.material = it.key();
+        out.primitives.push_back(std::move(primitive));
+    }
+    out.extras = {{"lods", std::to_string(mesh.lodCount)}};
+
+    // The armature.
+    QString armature;
+    if (out.influences > 0) {
+        Gltf::Skin skin;
+        if (!mesh.joints.isEmpty()) {
+            skin.name = "skeleton";
+            for (const MeshFile::Joint& j : mesh.joints) {
+                Gltf::Joint joint;
+                joint.name = j.name.toStdString();
+                joint.parent = j.parent;
+                std::memcpy(joint.local, j.local, sizeof joint.local);
+                joint.hasInverseBind = j.hasInverseBind;
+                std::memcpy(joint.inverseBind, j.inverseBind, sizeof joint.inverseBind);
+                skin.joints.push_back(joint);
+            }
+        } else {
+            const int highest = out.joints.empty() ? 0 : int(*std::max_element(out.joints.begin(), out.joints.end()));
+            if (!loadRig(context, highest, &skin))
+                skin.joints.clear();
+        }
+        if (!skin.joints.empty()) {
+            scene.skins.push_back(skin);
+            out.skin = 0;
+            armature = u"%1 joints (%2)"_s.arg(skin.joints.size()).arg(QString::fromStdString(skin.name));
+        } else {
+            out.influences = 0;
+            out.joints.clear();
+            out.weights.clear();
+            armature = u"no rig found for its joints"_s;
+        }
+    }
+    const qsizetype shapes = qsizetype(out.morphs.size());
+    scene.meshes.push_back(std::move(out));
+
+    std::string error;
+    const std::vector<uint8_t> glb = Gltf::toGlb(scene, &error);
+    if (glb.empty()) {
+        result.message = u"Could not build the glTF: "_s + QString::fromStdString(error);
+        return result;
+    }
+    const QString path = QDir(outDir).filePath(baseName + u".glb"_s);
+    QString writeError;
+    if (!writeFile(path, QByteArray(reinterpret_cast<const char*>(glb.data()), qsizetype(glb.size())), &writeError)) {
+        result.message = writeError;
+        return result;
+    }
+    result.ok = true;
+    QStringList parts{u"%1 material(s)"_s.arg(scene.materials.size()), u"%1 texture(s)"_s.arg(scene.images.size())};
+    if (shapes > 0)
+        parts.append(u"%1 shape key(s)"_s.arg(shapes));
+    if (!armature.isEmpty())
+        parts.append(u"armature: "_s + armature);
+    result.message = u"Extracted %1 (%2)."_s.arg(QDir::toNativeSeparators(path), parts.join(u", "_s));
+    if (!missing.isEmpty())
+        result.message += u" %1 texture(s) weren't found: %2"_s.arg(missing.size())
+                              .arg(missing.mid(0, 5).join(u", "_s) + (missing.size() > 5 ? u", ..."_s : QString()));
+    return result;
 }

@@ -80,6 +80,8 @@ Item {
     function gameList(name) { return db.game === "" ? [] : db.list(name) }
     function gameChoices(name) { return db.game === "" ? [] : db.choices(name) }
     readonly property bool isLeague: db.game !== "r25"
+    readonly property bool isR25: db.game === "r25"
+    readonly property bool hasRoleNames: db.game !== ""   // Every game's roles have names (Rugby 25: the union / league list).
 
     // The commentary name lists (from the game's sound M3MP). db.commentaryNames() is a call, not a property: read the
     // lists again whenever a database loads, or a drop down made before the load stays empty (and hidden).
@@ -411,6 +413,11 @@ Item {
             currentIndex: comboEdit.index
             font.pixelSize: 13
             onActivated: (i) => comboEdit.commit(i)
+            // A new list (the game's lists load with the database) resets a ComboBox to its first entry: put the
+            // field's value back once the new model is in.
+            function reselect() { currentIndex = Qt.binding(() => comboEdit.index) }
+            onModelChanged: Qt.callLater(reselect)
+            onCountChanged: Qt.callLater(reselect)
             displayText: currentIndex < 0 && comboEdit.unknownText !== "" ? comboEdit.unknownText : currentText
             background: Rectangle {
                 color: BtDarkStyle.bgMedium
@@ -1069,10 +1076,10 @@ Item {
                             spacing: 8
                             BtComboBox {
                                 id: playerRole
-                                visible: editorRoot.isLeague
+                                visible: editorRoot.hasRoleNames
                                 Layout.preferredWidth: 160
                                 Layout.preferredHeight: 36
-                                model: ["All positions"].concat(Array.from(db.list("roles")))
+                                model: ["All positions"].concat(Array.from(editorRoot.gameList("roles")))
                                 onActivated: editorRoot.reloadLists()
                             }
                             CheckBox {
@@ -1282,20 +1289,21 @@ Item {
                             }
                             Card {
                                 title: "Team"
-                                ComboEdit { visible: editorRoot.hasT("clubType") && editorRoot.isRl26; label: "Team Type"; items: db.list("teamTypes"); index: editorRoot.tn("clubType"); onCommit: (i) => editorRoot.setT("clubType", i) }
-                                NumberEdit { visible: editorRoot.hasT("clubType") && !editorRoot.isRl26; label: "Team Type"; value: editorRoot.tn("clubType"); to: 255; onCommit: (v) => editorRoot.setT("clubType", v) }
+                                ComboEdit { visible: editorRoot.hasT("clubType") && (editorRoot.isRl26 || editorRoot.isR25); label: "Team Type"; items: editorRoot.gameList("teamTypes"); index: editorRoot.tn("clubType"); onCommit: (i) => editorRoot.setT("clubType", i) }
+                                NumberEdit { visible: editorRoot.hasT("clubType") && !editorRoot.isRl26 && !editorRoot.isR25; label: "Team Type"; value: editorRoot.tn("clubType"); to: 255; onCommit: (v) => editorRoot.setT("clubType", v) }
                                 NumberEdit { visible: editorRoot.hasT("clubTypeAdditional"); label: "Team Type (extra)"; value: editorRoot.tn("clubTypeAdditional"); to: 255; onCommit: (v) => editorRoot.setT("clubTypeAdditional", v) }
-                                ComboEdit { visible: editorRoot.hasT("affiliations") && editorRoot.isRl26; label: "Affiliation"; items: db.list("affiliations"); index: editorRoot.tn("affiliations"); onCommit: (i) => editorRoot.setT("affiliations", i) }
+                                ComboEdit { visible: editorRoot.hasT("affiliations") && editorRoot.isRl26; label: "Affiliation"; items: editorRoot.gameList("affiliations"); index: editorRoot.tn("affiliations"); onCommit: (i) => editorRoot.setT("affiliations", i) }
                                 NumberEdit { visible: editorRoot.hasT("affiliations") && !editorRoot.isRl26; label: "Affiliation"; value: editorRoot.tn("affiliations"); to: 999; onCommit: (v) => editorRoot.setT("affiliations", v) }
-                                NumberEdit { visible: editorRoot.hasT("affiliation"); label: "Affiliation"; value: editorRoot.tn("affiliation"); to: 999; onCommit: (v) => editorRoot.setT("affiliation", v) }
-                                ComboEdit { visible: editorRoot.hasT("sex"); label: "Gender"; items: db.list("genders"); index: editorRoot.tn("sex"); onCommit: (i) => editorRoot.setT("sex", i) }
+                                ComboEdit { visible: editorRoot.hasT("affiliation") && editorRoot.isR25; label: "Affiliation"; items: editorRoot.gameList("affiliations"); index: editorRoot.tn("affiliation"); unknownText: String(editorRoot.tn("affiliation")); onCommit: (i) => editorRoot.setT("affiliation", i) }
+                                NumberEdit { visible: editorRoot.hasT("affiliation") && !editorRoot.isR25; label: "Affiliation"; value: editorRoot.tn("affiliation"); to: 999; onCommit: (v) => editorRoot.setT("affiliation", v) }
+                                ComboEdit { visible: editorRoot.hasT("sex"); label: "Gender"; items: editorRoot.gameList("genders"); index: editorRoot.tn("sex"); onCommit: (i) => editorRoot.setT("sex", i) }
                                 ComboEdit { visible: editorRoot.hasT("supporters") && (editorRoot.isRl26 || editorRoot.isRll4); label: "Supporters"; items: editorRoot.gameList("supporters"); index: editorRoot.tn("supporters"); onCommit: (i) => editorRoot.setT("supporters", i) }
                                 ChoiceEdit { visible: editorRoot.hasT("supporters") && editorRoot.isRll3; label: "Supporters"; choices: editorRoot.gameChoices("supporters"); value: editorRoot.tn("supporters"); onPick: (v) => editorRoot.setT("supporters", v) }
                                 NumberEdit { visible: editorRoot.hasT("supporters") && !editorRoot.isRl26 && !editorRoot.isRll3 && !editorRoot.isRll4; label: "Supporters"; value: editorRoot.tn("supporters"); to: 999; onCommit: (v) => editorRoot.setT("supporters", v) }
                                 ComboEdit {
                                     visible: editorRoot.hasT("icon") && editorRoot.isRl26
                                     label: "Logo"
-                                    items: db.list("logos")
+                                    items: editorRoot.gameList("logos")
                                     index: items.indexOf(editorRoot.tv("icon"))
                                     unknownText: editorRoot.tv("icon")
                                     onCommit: (i) => editorRoot.setT("icon", items[i])
@@ -1413,7 +1421,7 @@ Item {
                                     opacity: !editorRoot.hasT("homeGroundCount") || modelData.n === 0
                                              || modelData.n <= Math.max(1, editorRoot.tn("homeGroundCount")) ? 1.0 : 0.45
                                     ComboEdit {
-                                        visible: editorRoot.isRl26 || editorRoot.isRll4
+                                        visible: editorRoot.isRl26 || editorRoot.isRll4 || editorRoot.isR25
                                         label: "Stadium"
                                         items: editorRoot.gameList("stadiums")
                                         index: editorRoot.tn(groundCard.k + "stadium") - 5
@@ -1433,7 +1441,7 @@ Item {
                                         }
                                     }
                                     NumberEdit {
-                                        visible: !editorRoot.isRl26 && !editorRoot.isRll4 && editorRoot.typeT(groundCard.k + "stadium") === "int"
+                                        visible: !editorRoot.isRl26 && !editorRoot.isRll4 && !editorRoot.isR25 && editorRoot.typeT(groundCard.k + "stadium") === "int"
                                         label: "Stadium id"
                                         value: editorRoot.tn(groundCard.k + "stadium")
                                         to: 9999
@@ -1448,7 +1456,7 @@ Item {
                                             onCommit: (on) => {
                                                 editorRoot.setT(groundCard.k + "wantCustomName", on)
                                                 if (on && editorRoot.tv(groundCard.k + "customName") === "") {
-                                                    const names = editorRoot.isRl26 || editorRoot.isRll4 ? editorRoot.gameList("stadiums") : []
+                                                    const names = editorRoot.isRl26 || editorRoot.isRll4 || editorRoot.isR25 ? editorRoot.gameList("stadiums") : []
                                                     editorRoot.setT(groundCard.k + "customName", names[editorRoot.tn(groundCard.k + "stadium") - 5] || "Stadium")
                                                 } else if (!on) {
                                                     editorRoot.presentT(groundCard.k + "customName", false)
@@ -1977,7 +1985,7 @@ Item {
                                 border.color: BtDarkStyle.accentColor
                                 Text {
                                     anchors.centerIn: parent
-                                    text: editorRoot.isLeague ? (db.list("roleShort")[editorRoot.pn("preferredRolePrimary")] || "?")
+                                    text: editorRoot.hasRoleNames ? (editorRoot.gameList("roleShort")[editorRoot.pn("preferredRolePrimary")] || "?")
                                                               : String(editorRoot.pn("preferredRolePrimary"))
                                     color: BtDarkStyle.accentColor
                                     font.pixelSize: 20
@@ -1997,7 +2005,7 @@ Item {
                                 }
                                 Text {
                                     text: "Player " + editorRoot.pv("_index") + "  ·  ID " + editorRoot.pv("id") + "  ·  age " + editorRoot.pv("_age")
-                                          + (editorRoot.isLeague ? "  ·  " + (db.list("roles")[editorRoot.pn("preferredRolePrimary")] || "") : "")
+                                          + (editorRoot.hasRoleNames ? "  ·  " + (editorRoot.gameList("roles")[editorRoot.pn("preferredRolePrimary")] || "") : "")
                                           + (playerBanner.clubName !== "" ? "  ·  " + playerBanner.clubName : "")
                                           + (editorRoot.pn("sex") === 1 ? "  ·  Female" : "")
                                     color: BtDarkStyle.textDim
@@ -2109,8 +2117,8 @@ Item {
                                             required property var modelData
                                             Layout.fillWidth: true
                                             visible: editorRoot.hasP(modelData[0])
-                                            ComboEdit { visible: editorRoot.isLeague; label: roleBox.modelData[1]; items: db.list("roles"); index: editorRoot.pn(roleBox.modelData[0]); onCommit: (i) => editorRoot.setP(roleBox.modelData[0], i) }
-                                            NumberEdit { visible: !editorRoot.isLeague; label: roleBox.modelData[1]; value: editorRoot.pn(roleBox.modelData[0]); to: 99; onCommit: (v) => editorRoot.setP(roleBox.modelData[0], v) }
+                                            ComboEdit { visible: editorRoot.hasRoleNames; label: roleBox.modelData[1]; items: editorRoot.gameList("roles"); index: editorRoot.pn(roleBox.modelData[0]); onCommit: (i) => editorRoot.setP(roleBox.modelData[0], i) }
+                                            NumberEdit { visible: !editorRoot.hasRoleNames; label: roleBox.modelData[1]; value: editorRoot.pn(roleBox.modelData[0]); to: 99; onCommit: (v) => editorRoot.setP(roleBox.modelData[0], v) }
                                         }
                                     }
                                     RowLayout {
@@ -2126,7 +2134,7 @@ Item {
                                     ComboEdit {
                                         visible: editorRoot.hasP("contractExpiry") && editorRoot.isRl26
                                         label: "Contract Expiry"
-                                        items: db.list("contract")
+                                        items: editorRoot.gameList("contract")
                                         index: editorRoot.pn("contractExpiry") >= 2025 ? editorRoot.pn("contractExpiry") - 2024 : 0
                                         unknownText: String(editorRoot.pn("contractExpiry"))
                                         onCommit: (i) => editorRoot.setP("contractExpiry", i === 0 ? 0 : 2024 + i)
@@ -2137,7 +2145,7 @@ Item {
                                 Card {
                                     title: "Personal"
                                     Layout.alignment: Qt.AlignTop
-                                    ComboEdit { visible: editorRoot.hasP("sex"); label: "Gender"; items: db.list("genders"); index: editorRoot.pn("sex"); onCommit: (i) => editorRoot.setP("sex", i) }
+                                    ComboEdit { visible: editorRoot.hasP("sex"); label: "Gender"; items: editorRoot.gameList("genders"); index: editorRoot.pn("sex"); onCommit: (i) => editorRoot.setP("sex", i) }
                                     RowLayout {
                                         visible: editorRoot.hasP("birthYear")
                                         spacing: 6
@@ -2167,48 +2175,48 @@ Item {
                                     NumberEdit { visible: editorRoot.hasP("age"); label: "Age (stored)"; value: editorRoot.pn("age"); to: 99; onCommit: (v) => editorRoot.setP("age", v) }
                                     NumberEdit { visible: editorRoot.hasP("height"); label: "Height"; value: editorRoot.pn("height"); from: 100; to: 230; suffix: "cm"; onCommit: (v) => editorRoot.setP("height", v) }
                                     NumberEdit { visible: editorRoot.hasP("weight"); label: "Weight"; value: editorRoot.pn("weight"); from: 40; to: 180; suffix: "kg"; onCommit: (v) => editorRoot.setP("weight", v) }
-                                    ComboEdit { visible: editorRoot.hasP("preferredHand"); label: "Preferred Hand"; items: db.list("hands"); index: editorRoot.pn("preferredHand"); onCommit: (i) => editorRoot.setP("preferredHand", i) }
-                                    ComboEdit { visible: editorRoot.hasP("preferredFoot"); label: "Preferred Foot"; items: db.list("hands"); index: editorRoot.pn("preferredFoot"); onCommit: (i) => editorRoot.setP("preferredFoot", i) }
+                                    ComboEdit { visible: editorRoot.hasP("preferredHand"); label: "Preferred Hand"; items: editorRoot.gameList("hands"); index: editorRoot.pn("preferredHand"); onCommit: (i) => editorRoot.setP("preferredHand", i) }
+                                    ComboEdit { visible: editorRoot.hasP("preferredFoot"); label: "Preferred Foot"; items: editorRoot.gameList("hands"); index: editorRoot.pn("preferredFoot"); onCommit: (i) => editorRoot.setP("preferredFoot", i) }
                                     NumberEdit { visible: editorRoot.hasP("weakFootRating"); label: "Weak Foot Rating"; value: editorRoot.pn("weakFootRating"); to: 255; onCommit: (v) => editorRoot.setP("weakFootRating", v) }
-                                    ComboEdit { visible: editorRoot.hasP("rightHanded"); label: "Preferred Hand"; items: db.list("hands"); index: editorRoot.pv("rightHanded") === true ? 1 : 0; onCommit: (i) => editorRoot.setP("rightHanded", i === 1) }
-                                    ComboEdit { visible: editorRoot.hasP("rightFooted"); label: "Preferred Foot"; items: db.list("hands"); index: editorRoot.pv("rightFooted") === true ? 1 : 0; onCommit: (i) => editorRoot.setP("rightFooted", i === 1) }
+                                    ComboEdit { visible: editorRoot.hasP("rightHanded"); label: "Preferred Hand"; items: editorRoot.gameList("hands"); index: editorRoot.pv("rightHanded") === true ? 1 : 0; onCommit: (i) => editorRoot.setP("rightHanded", i === 1) }
+                                    ComboEdit { visible: editorRoot.hasP("rightFooted"); label: "Preferred Foot"; items: editorRoot.gameList("hands"); index: editorRoot.pv("rightFooted") === true ? 1 : 0; onCommit: (i) => editorRoot.setP("rightFooted", i === 1) }
                                 }
 
                                 Card {
                                     title: "Representative"
                                     Layout.alignment: Qt.AlignTop
-                                    ComboEdit { visible: editorRoot.hasP("countryOfBirth") && (editorRoot.isRl26 || editorRoot.isRll4); label: "Country of Birth"; items: editorRoot.gameList("countryOfBirth"); index: editorRoot.pn("countryOfBirth"); unknownText: String(editorRoot.pn("countryOfBirth")); onCommit: (i) => editorRoot.setP("countryOfBirth", i) }
+                                    ComboEdit { visible: editorRoot.hasP("countryOfBirth") && (editorRoot.isRl26 || editorRoot.isRll4 || editorRoot.isR25); label: "Country of Birth"; items: editorRoot.gameList("countryOfBirth"); index: editorRoot.pn("countryOfBirth"); unknownText: String(editorRoot.pn("countryOfBirth")); onCommit: (i) => editorRoot.setP("countryOfBirth", i) }
                                     ChoiceEdit { visible: editorRoot.hasP("countryOfBirth") && editorRoot.isRll3; label: "Country of Birth"; choices: editorRoot.gameChoices("countries"); value: editorRoot.pn("countryOfBirth"); onPick: (v) => editorRoot.setP("countryOfBirth", v) }
-                                    NumberEdit { visible: editorRoot.hasP("countryOfBirth") && !editorRoot.isRl26 && !editorRoot.isRll3 && !editorRoot.isRll4; label: "Country of Birth"; value: editorRoot.pn("countryOfBirth"); to: 999; onCommit: (v) => editorRoot.setP("countryOfBirth", v) }
-                                    ComboEdit { visible: editorRoot.hasP("representativeCountry") && (editorRoot.isRl26 || editorRoot.isRll4); label: "Representative Country"; items: editorRoot.gameList("repCountry"); index: editorRoot.pn("representativeCountry"); unknownText: String(editorRoot.pn("representativeCountry")); onCommit: (i) => editorRoot.setP("representativeCountry", i) }
+                                    NumberEdit { visible: editorRoot.hasP("countryOfBirth") && !editorRoot.isRl26 && !editorRoot.isRll3 && !editorRoot.isRll4 && !editorRoot.isR25; label: "Country of Birth"; value: editorRoot.pn("countryOfBirth"); to: 999; onCommit: (v) => editorRoot.setP("countryOfBirth", v) }
+                                    ComboEdit { visible: editorRoot.hasP("representativeCountry") && (editorRoot.isRl26 || editorRoot.isRll4 || editorRoot.isR25); label: "Representative Country"; items: editorRoot.gameList("repCountry"); index: editorRoot.pn("representativeCountry"); unknownText: String(editorRoot.pn("representativeCountry")); onCommit: (i) => editorRoot.setP("representativeCountry", i) }
                                     ChoiceEdit { visible: editorRoot.hasP("representativeCountry") && editorRoot.isRll3; label: "Representative Country"; choices: editorRoot.gameChoices("countries"); value: editorRoot.pn("representativeCountry"); onPick: (v) => editorRoot.setP("representativeCountry", v) }
-                                    NumberEdit { visible: editorRoot.hasP("representativeCountry") && !editorRoot.isRl26 && !editorRoot.isRll3 && !editorRoot.isRll4; label: "Representative Country"; value: editorRoot.pn("representativeCountry"); to: 999; onCommit: (v) => editorRoot.setP("representativeCountry", v) }
+                                    NumberEdit { visible: editorRoot.hasP("representativeCountry") && !editorRoot.isRl26 && !editorRoot.isRll3 && !editorRoot.isRll4 && !editorRoot.isR25; label: "Representative Country"; value: editorRoot.pn("representativeCountry"); to: 999; onCommit: (v) => editorRoot.setP("representativeCountry", v) }
                                     ComboEdit {
                                         visible: editorRoot.hasP("stateOfOrigin") && editorRoot.isRl26
                                         label: "State of Origin"
-                                        items: db.list("soo")
+                                        items: editorRoot.gameList("soo")
                                         index: editorRoot.pn("stateOfOrigin") === 197 ? 1 : editorRoot.pn("stateOfOrigin") === 198 ? 2 : 0
                                         onCommit: (i) => editorRoot.setP("stateOfOrigin", 196 + i)
                                     }
-                                    NumberEdit { visible: editorRoot.hasP("stateOfOrigin") && !editorRoot.isRl26; label: "State of Origin"; value: editorRoot.pn("stateOfOrigin"); to: 999; onCommit: (v) => editorRoot.setP("stateOfOrigin", v) }
+                                    NumberEdit { visible: editorRoot.hasP("stateOfOrigin") && !editorRoot.isRl26 && !editorRoot.isR25; label: "State of Origin"; value: editorRoot.pn("stateOfOrigin"); to: 999; onCommit: (v) => editorRoot.setP("stateOfOrigin", v) }
                                     NumberEdit { visible: editorRoot.hasP("originRepNumber"); label: "Origin Rep Number"; value: editorRoot.pn("originRepNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originRepNumber", v) }
                                     NumberEdit { visible: editorRoot.hasP("originOtherNumber"); label: "Origin Other Number"; value: editorRoot.pn("originOtherNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originOtherNumber", v) }
                                     ComboEdit {
                                         visible: editorRoot.hasP("cityVsCountry") && editorRoot.isRl26
                                         label: "City v Country"
-                                        items: db.list("cvc")
+                                        items: editorRoot.gameList("cvc")
                                         index: editorRoot.pn("cityVsCountry") === 200 ? 1 : editorRoot.pn("cityVsCountry") === 201 ? 2 : 0
                                         onCommit: (i) => editorRoot.setP("cityVsCountry", 199 + i)
                                     }
-                                    NumberEdit { visible: editorRoot.hasP("cityVsCountry") && !editorRoot.isRl26; label: "City v Country"; value: editorRoot.pn("cityVsCountry"); to: 999; onCommit: (v) => editorRoot.setP("cityVsCountry", v) }
+                                    NumberEdit { visible: editorRoot.hasP("cityVsCountry") && !editorRoot.isRl26 && !editorRoot.isR25; label: "City v Country"; value: editorRoot.pn("cityVsCountry"); to: 999; onCommit: (v) => editorRoot.setP("cityVsCountry", v) }
                                     ComboEdit {
                                         visible: editorRoot.hasP("allStars") && editorRoot.isRl26
                                         label: "All Stars"
-                                        items: db.list("allStars")
+                                        items: editorRoot.gameList("allStars")
                                         index: editorRoot.pn("allStars") === 203 ? 1 : editorRoot.pn("allStars") === 204 ? 2 : 0
                                         onCommit: (i) => editorRoot.setP("allStars", 202 + i)
                                     }
-                                    NumberEdit { visible: editorRoot.hasP("allStars") && !editorRoot.isRl26; label: "All Stars"; value: editorRoot.pn("allStars"); to: 999; onCommit: (v) => editorRoot.setP("allStars", v) }
+                                    NumberEdit { visible: editorRoot.hasP("allStars") && !editorRoot.isRl26 && !editorRoot.isR25; label: "All Stars"; value: editorRoot.pn("allStars"); to: 999; onCommit: (v) => editorRoot.setP("allStars", v) }
                                 }
 
                                 Card {
@@ -2219,12 +2227,30 @@ Item {
                                         id: otherRepeater
                                         model: ["head", "hairTop", "movementProfile", "temperament", "conversionStyle", "photogrammetryStatus"]
                                                    .filter((k) => editorRoot.hasP(k))
-                                        NumberEdit {
+                                        ColumnLayout {
+                                            id: otherBox
                                             required property var modelData
-                                            label: db.prettyLabel(modelData)
-                                            value: editorRoot.pn(modelData)
-                                            to: 99999
-                                            onCommit: (v) => editorRoot.setP(modelData, v)
+                                            // Rugby 25's choices (Wouldy's R25 Database Editor's lists).
+                                            readonly property var choices: modelData === "movementProfile" ? editorRoot.gameList("movementProfiles")
+                                                                         : modelData === "temperament" ? editorRoot.gameList("temperaments")
+                                                                         : modelData === "conversionStyle" ? editorRoot.gameList("conversionStyles")
+                                                                         : modelData === "photogrammetryStatus" ? editorRoot.gameList("photogrammetry") : []
+                                            Layout.fillWidth: true
+                                            ComboEdit {
+                                                visible: otherBox.choices.length > 0
+                                                label: otherBox.modelData === "conversionStyle" ? "Conversion Style" : db.prettyLabel(otherBox.modelData)
+                                                items: otherBox.choices
+                                                index: editorRoot.pn(otherBox.modelData)
+                                                unknownText: String(editorRoot.pn(otherBox.modelData))
+                                                onCommit: (i) => editorRoot.setP(otherBox.modelData, i)
+                                            }
+                                            NumberEdit {
+                                                visible: otherBox.choices.length === 0
+                                                label: db.prettyLabel(otherBox.modelData)
+                                                value: editorRoot.pn(otherBox.modelData)
+                                                to: 99999
+                                                onCommit: (v) => editorRoot.setP(otherBox.modelData, v)
+                                            }
                                         }
                                     }
                                 }
@@ -2270,14 +2296,14 @@ Item {
                             Card {
                                 title: "Career Perk"
                                 visible: editorRoot.hasP("perk")
-                                ComboEdit { visible: editorRoot.isRl26; label: "Perk"; items: db.list("perks"); index: editorRoot.pn("perk"); onCommit: (i) => editorRoot.setP("perk", i) }
+                                ComboEdit { visible: editorRoot.isRl26; label: "Perk"; items: editorRoot.gameList("perks"); index: editorRoot.pn("perk"); onCommit: (i) => editorRoot.setP("perk", i) }
                                 NumberEdit { visible: !editorRoot.isRl26; label: "Perk"; value: editorRoot.pn("perk"); to: 99; onCommit: (v) => editorRoot.setP("perk", v) }
                             }
                             Card {
                                 title: "Randomize Stats"
                                 visible: db.canRandomize()
                                 Text {
-                                    text: "New main stats and skills for a " + (db.list("roles")[editorRoot.pn("preferredRolePrimary")] || "player") + ", like the game's editor."
+                                    text: "New main stats and skills for a " + (editorRoot.gameList("roles")[editorRoot.pn("preferredRolePrimary")] || "player") + ", like the game's editor."
                                     color: BtDarkStyle.textDim
                                     font.pixelSize: 12
                                     wrapMode: Text.WordWrap
@@ -2289,7 +2315,7 @@ Item {
                                         id: randomLevel
                                         Layout.preferredWidth: 200
                                         Layout.preferredHeight: 36
-                                        model: db.list("randomLevels")
+                                        model: editorRoot.gameList("randomLevels")
                                         currentIndex: editorRoot.pn("_rating") >= 83 ? 0 : editorRoot.pn("_rating") >= 70 ? 1 : 2
                                     }
                                     SmallButton {

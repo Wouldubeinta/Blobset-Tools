@@ -39,6 +39,13 @@ end
 -- direct texture item maps
 for _,m in ipairs({"hairColMap_textures","beardColMap_textures","hairCap_col","hairTie_textures_col","headBand_textures_col","eyelashStrand_col",
                 "shoes_col","shoes_mat","shoes_nrm","helmet_col","helmet_mat","helmet_nrm"}) do maps[m]=true end
+-- the kit's textures (uniformTop/Bottom/SocksColourLayers, ...MaterialLayers, ...NormalLayers): the licensed kits'
+-- own textures, the custom kits' base / pattern / collar layers and the "mat" / normal maps
+for _,part in ipairs({"uniformTop","uniformBottom","uniformSocks"}) do
+  for _,m in ipairs({"_col","_mat","_nrm","_patternBase_col","_patternLayers01_col","_collarLayers01_col"}) do
+    if I[part..m] then maps[part..m]=true end
+  end
+end
 local mo = {}
 for m,_ in pairs(maps) do
   local M = I[m]
