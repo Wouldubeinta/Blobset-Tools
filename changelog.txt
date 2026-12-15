@@ -1,4 +1,4 @@
-v2.1.10.85
+v2.1.10.86
 
   New
   •  Export glTF 2.0 (.glb, for Blender: File > Import > glTF 2.0): every Mesh Viewer (Extract > glTF 2.0) and the
@@ -36,6 +36,8 @@ v2.1.10.85
   Fixed
   •  Database Editor: drop downs whose lists depend on the game (Affiliation, roles, countries, ...) could show
      another game's names, or the first entry instead of the field's value, after a database loaded
+  •  Rugby League 26 Save Editor: Academy saves with more than 2,000 custom players loaded as blank "(no name)"
+     players. The save has room for 5,000, and they all load now
 
 v2.1.10.80
 

@@ -32,11 +32,12 @@ using namespace Qt::StringLiterals;
 namespace {
 
 // --- Where the records are (AcademyData000.SAV, decoded: 20,236,153 bytes) -------------------------------------------
-// Custom players: a u16 count, then 0x444 byte records (u32 id 20000, 20001, ... first).
+// Custom players: a u16 count, then 0x444 byte records (u32 id 20000, 20001, ... first). The save has room for 5,000
+// (the slots after the count are zero up to 0x1318DE4, where the next data starts); big Academies have over 2,000.
 constexpr qsizetype kPlayerCount = 0xDE3DC2;
 constexpr qsizetype kPlayerTable = 0xDE3DC4;
 constexpr qsizetype kPlayerSize = 0x444;
-constexpr int kPlayerMaxCount = 2000;
+constexpr int kPlayerMaxCount = 5000;
 constexpr int kAppearanceOffset = 0xA7;   // paCharacterVisualConfig (251 bytes), after PlayerSkills and a u16.
 
 // The appearance's "head" (u16): 0 is the created head (face sliders); anything else is one of the real players'
