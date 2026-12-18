@@ -1,3 +1,26 @@
+v2.1.11.88
+
+  New
+  •  Replace a texture with a PNG: drop a .png onto a .dds (or one with the same name into its folder) in the Files
+     panel or the TXPK viewer, or pick one in Replace File. It's made into a .dds in the same format as the texture
+     it replaces (BC1 - BC7, B8G8R8A8, sRGB, ...), with mip maps when the original has them and the same kind of
+     header (DXT5 / ATI2 / DX10), so the game reads it like its own. The PNG keeps its size
+
+  Improved
+  •  Flat Lua data: the older games' too - Rugby League Live 3, Rugby League Live 4 and Don Bradman Cricket 17 (PC).
+     Their flatluadata.blob.dat / flatluadata.init.blob.luadata open decompiled in the Lua editor, and Save to Mods
+     compiles them back (the same format as the V4 games'; the files are found by each game's own hashes, and the
+     rebuilt debug file keeps the game's script folder, e.g. rll4/script-config/...)
+
+  Fixed
+  •  Modify: an edited M3MP / TXPK (Dialogue Editor, Database Editor, M3MP / TXPK Creators) was written to the
+     blobset index its .xml recorded. When the game's header had changed since (a game update, or new files Modify
+     added), its new sizes went onto another file's entry and the game read it with the old ones: Rugby League 26
+     showed a black screen or crashed with an edited sound\dialogue.mempack. Modify now finds the file by the
+     hash in its .xml (and says so when the index has moved)
+  •  TXPK viewer: Extract All's TXPK_List.xml named every texture twice (FilePath and File). It has one name per
+     texture now, the path stored in the TXPK; the TXPK Creator finds the extracted .dds from it as before
+
 v2.1.10.86
 
   New

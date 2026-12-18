@@ -405,6 +405,25 @@ ModifyWorker::ModJob ModifyWorker::resolveJob(const ModFile& file, const QHash<Q
         job.fileHash = xml.fileNameHash;
         job.mainUncompressed = xml.mainUnCompressedSize;
         job.vramUncompressed = xml.vramUnCompressedSize;
+
+        // The xml's Index is where the file was when the xml was written. The header's order can change after that
+        // (a game update, new files Modify added), and then the sizes would go onto another file's entry: the
+        // game reads this file with its old sizes (a black screen or a crash, RL26's dialogue.mempack) and the
+        // other file with these. So the file's hash (folder + file hash) decides; the Index only without one.
+        if (!xml.folderHash.isEmpty() || !xml.fileNameHash.isEmpty()) {
+            bool ok = false;
+            const quint64 hash = (xml.folderHash + xml.fileNameHash).toULongLong(&ok, 16);
+            const auto found = ok ? indexByHash.constFind(hash) : indexByHash.constEnd();
+            if (found == indexByHash.constEnd())
+                fail(u"%1: its xml names the file %2%3, which isn't in this game's blobset (is the mod for another "
+                     u"game or version?)."_s.arg(file.relativePath, xml.folderHash, xml.fileNameHash));
+            if (found.value() != xml.index) {
+                emit const_cast<ModifyWorker*>(this)->updateConsole(
+                    u"%1: the file is at blobset index %2 now, not %3 as its xml says (the header changed since): "
+                    u"using %2."_s.arg(file.relativePath).arg(found.value()).arg(xml.index));
+                job.headerIndex = found.value();
+            }
+        }
     } else if (file.extension == u"dat"_s) {
         // Unknown V1 assets are extracted as "<index>.dat".
         bool ok = false;

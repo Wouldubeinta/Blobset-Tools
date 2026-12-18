@@ -949,6 +949,30 @@ QVariantMap AppOrchestrator::replaceAsset(const QString& workspacePath, const QS
                       written.value(u"target"_s).toString());
     }
 
+    // A PNG for a .dds: made into a .dds in the same format as the texture it replaces (BC1 - BC7, B8G8R8A8, ...,
+    // with mip maps when the original has them and its kind of header), so the game reads it like the original.
+    // Console textures: Modify converts the .dds as usual.
+    if (wanted == u"dds"_s && given == u"png"_s) {
+        QString error;
+        const QByteArray original = DdsImageProvider::readDds(getHashFromPath(workspacePath), &error);
+        if (original.isEmpty())
+            return result(false, u"Replace File: could not read the original %1%2"_s
+                                     .arg(name, error.isEmpty() ? u"."_s : u": "_s + error));
+        const QImage image(source);
+        if (image.isNull())
+            return result(false, u"Replace File: %1 couldn't be read as an image."_s.arg(QFileInfo(source).fileName()));
+        QString description;
+        const QByteArray dds = DdsProcessor::encodeLike(image, original, &error, &description);
+        if (dds.isEmpty())
+            return result(false, u"Replace File: %1: %2"_s.arg(QFileInfo(source).fileName(), error));
+        const QVariantMap written = writeModFile(workspacePath, dds);
+        if (!written.value(u"ok"_s).toBool())
+            return result(false, u"Replace File: "_s + written.value(u"message"_s).toString());
+        return result(true, u"Replaced %1 with %2 (converted to the original's format: %3). Click Modify to put it "
+                            u"into the game."_s.arg(name, QFileInfo(source).fileName(), description),
+                      written.value(u"target"_s).toString());
+    }
+
     if (wanted != given)
         return result(false, u"Replace File: %1 needs a .%2 file, not %3."_s
                                  .arg(name, wanted, QFileInfo(source).fileName()));
@@ -1032,6 +1056,8 @@ QVariantMap AppOrchestrator::replaceDropped(const QStringList& urls, const QStri
         QStringList names{parts.last()};
         if (names.first().endsWith(u".wav"_s))
             names.append(names.first().chopped(4) + u".wem"_s);   // A .wav replaces the .wem of the same name.
+        if (names.first().endsWith(u".png"_s))
+            names.append(names.first().chopped(4) + u".dds"_s);   // A .png replaces the .dds of the same name.
         for (const QString& name : std::as_const(names)) {
             const QStringList candidates = byName.value(name);
             if (candidates.isEmpty())
@@ -2253,8 +2279,8 @@ void AppOrchestrator::openWorkspaceFileByHash(const QString& hexHash, const QStr
     // RL26 / Rugby 25's sound\dialogue.mempack.m3mp: the commentary's name lists.
     else if (DialogueEditorManager::isDialogueHash(hash))
         viewer = Viewer::Dialogue;
-    // The V4 games' flat Lua data (flatluadata.blob.dat / .init.blob.luadata): the script-config tables, in the
-    // Lua editor.
+    // The games' flat Lua data (flatluadata.blob.dat / .init.blob.luadata: the V4 games, Rugby League Live 3 / 4,
+    // Don Bradman Cricket 17): the script-config tables, in the Lua editor.
     else if (FlatLuaManager::isFlatLuaHash(hash))
         viewer = Viewer::FlatLua;
     // Rugby League Live 2 / AFL Live models: a mem pack holding the model's PSSG (stadiums, props, heads).

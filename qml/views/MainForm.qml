@@ -2045,7 +2045,9 @@ Item {
             file = f
             title = "Replace " + f.name
             // A .wem can also be replaced by a .wav (converted to a WEM in the original's format: Vorbis or PCM, with its header).
+            // A .dds can also be replaced by a .png (made into a .dds in the original's format, with its mip maps).
             nameFilters = f.ext === "wem" ? ["Wwise audio or WAV (*.wem *.wav)", "WAV (*.wav)", "Wwise audio (*.wem)"]
+                        : f.ext === "dds" ? ["DDS or PNG (*.dds *.png)", "DDS texture (*.dds)", "PNG image (*.png)"]
                         : f.ext !== "" ? [f.ext.toUpperCase() + " file (*." + f.ext + ")"] : ["All files (*)"]
             if (saveAsSettings.lastReplaceFolder !== "")
                 currentFolder = saveAsSettings.lastReplaceFolder

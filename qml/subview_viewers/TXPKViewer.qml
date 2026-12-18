@@ -1017,7 +1017,8 @@ Item {
             const dot = name.lastIndexOf(".")
             const ext = "dds"
             title = "Replace " + name
-            nameFilters = ext !== "" ? [ext.toUpperCase() + " file (*." + ext + ")"] : ["All files (*)"]
+            // A .png is made into a .dds in the texture's own format (TxpkToolManager::replaceEntry()).
+            nameFilters = ["DDS or PNG (*.dds *.png)", "DDS texture (*.dds)", "PNG image (*.png)"]
             open()
         }
 

@@ -156,8 +156,12 @@ struct Reader {
     }
 
     void read() {
-        if (u32(d, 0) != kMagic)
+        if (u32(d, 0) != kMagic) {
+            if (d.size() >= 4 && u32(d, 0) == 0x1ADAA1F7u)
+                throw std::runtime_error("This is a console version's flat Lua data (big endian): only the PC "
+                                         "versions' can be opened.");
             throw std::runtime_error("This isn't flatluadata.blob.dat (no 0xF7A1DA1A magic).");
+        }
         count = u32(d, 4);
         stringIndex = u32(d, 8);
         if (count == 0 || 12 + uint64_t(count) * 4 > d.size() || stringIndex > d.size())
@@ -731,6 +735,7 @@ uint32_t numberBits(const Node& n) {
 class Writer {
 public:
     std::string blob, init, debug;
+    std::string scriptRoot = kDefaultScriptRoot;   // The debug file's script paths: <root>script-config/....lua
 
     void write(const std::vector<std::pair<std::string, std::string>>& imports, const Node& root) {
         objects.emplace_back();
@@ -974,10 +979,10 @@ private:
             std::memcpy(&blob[stringOffsets[s]], strings[s].data(), strings[s].size());
     }
 
-    static std::string scriptPath(const std::string& module) {
+    std::string scriptPath(const std::string& module) const {
         std::string path = module;
         std::replace(path.begin(), path.end(), '.', '/');
-        return "src/script-game/" + path + ".lua";
+        return scriptRoot + path + ".lua";
     }
 
     void pack(const std::vector<std::pair<std::string, std::string>>& imports) {
@@ -1066,7 +1071,23 @@ bool decompile(const std::string& blob, const std::string& init, std::string& so
     }
 }
 
-bool compile(const std::string& source, Compiled& out, std::string& error, int& line, const ExpressionCheck& check) {
+std::string scriptRootOf(const std::string& debug) {
+    // The strings are null terminated: the first script path ("rll4/script-config/app/x.lua") up to "script-config/".
+    const std::string marker = "script-config/";
+    for (size_t at = debug.find(marker); at != std::string::npos; at = debug.find(marker, at + 1)) {
+        size_t start = at;
+        while (start > 0 && debug[start - 1] != '\0' && static_cast<unsigned char>(debug[start - 1]) >= 0x20)
+            --start;
+        const size_t end = debug.find('\0', at);
+        const std::string path = debug.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (path.size() > 4 && path.compare(path.size() - 4, 4, ".lua") == 0)
+            return debug.substr(start, at - start);
+    }
+    return kDefaultScriptRoot;
+}
+
+bool compile(const std::string& source, Compiled& out, std::string& error, int& line, const ExpressionCheck& check,
+             const std::string& scriptRoot) {
     line = 0;
     try {
         Parser parser(source);
@@ -1076,6 +1097,7 @@ bool compile(const std::string& source, Compiled& out, std::string& error, int& 
             checkExpressions(root, check, done);
         }
         Writer writer;
+        writer.scriptRoot = scriptRoot;
         writer.write(parser.imports, root);
         out.blob = std::move(writer.blob);
         out.init = std::move(writer.init);

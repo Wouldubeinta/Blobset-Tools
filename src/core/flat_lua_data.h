@@ -4,8 +4,10 @@
 #include <functional>
 #include <string>
 
-/// The scripts' flat Lua data of the V4 games (Rugby League 26, Rugby 25, ...): the script-config tables, built into
-/// data the game reads without running Lua ("CFlatLuaTable"). Three files:
+/// The scripts' flat Lua data (Rugby League 26, Rugby 25, AFL 23, Cricket 24, Tiebreak, and the older Rugby League
+/// Live 3, Rugby League Live 4 and Don Bradman Cricket 17): the script-config tables, built into data the game reads
+/// without running Lua ("CFlatLuaTable"). The format is the same in all of them (the PC versions are little endian).
+/// Three files, hashed as "flatluadata" / "flatluadata.init" / "flatluadata.init.debug" of type "blob":
 ///
 ///   flatluadata.blob.dat                  the tables
 ///   flatluadata.init.blob.luadata         what's worked out when the game starts (native enums, other modules' values,
@@ -39,6 +41,12 @@
 namespace FlatLuaData {
 
 constexpr unsigned kMagic = 0xF7A1DA1Au;
+/// The V4 games' script paths in the debug file ("src/script-game/script-config/design/x.lua"); the older games use
+/// their own folder ("rll4/script-config/...").
+inline const char* const kDefaultScriptRoot = "src/script-game/";
+
+/// The script root a game's flatluadata.init.debug.blob.luadata uses (kDefaultScriptRoot when it has none).
+std::string scriptRootOf(const std::string& debug);
 
 bool isBlob(const std::string& data);
 
@@ -54,8 +62,9 @@ struct Compiled {
 using ExpressionCheck = std::function<bool(const std::string& expression, std::string& why)>;
 
 /// False with `error` and the 1 based source `line` it's on.
+/// `scriptRoot`: the debug file's script folder (scriptRootOf() the game's own debug file).
 bool compile(const std::string& source, Compiled& out, std::string& error, int& line,
-             const ExpressionCheck& check = nullptr);
+             const ExpressionCheck& check = nullptr, const std::string& scriptRoot = kDefaultScriptRoot);
 
 } // namespace FlatLuaData
 

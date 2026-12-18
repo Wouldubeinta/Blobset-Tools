@@ -5,6 +5,7 @@
 #include "blobset_entry_registry.h"
 #include "core_defs.h"
 #include "flat_lua_data.h"
+#include "hash_utility.h"
 #include "lua_script.h"
 
 #include <QDir>
@@ -21,15 +22,25 @@ using namespace Qt::StringLiterals;
 namespace {
 
 struct FlatFile {
-    const char* hash;   // V4 path hash (FNV-1a 64 of "<name>.<type>").
+    const char* asset;  // The engine's name: hashed as "<asset>.blob" (V1 / V2: "<asset>.blob.<platform>").
     const char* path;   // Its usual workspace path.
 };
-constexpr FlatFile kBlob{"80252e7e5e35e6c5", "flatluadata.blob.dat"};
-constexpr FlatFile kInit{"4a21205ec9447a45", "flatluadata.init.blob.luadata"};
-constexpr FlatFile kDebug{"820c361a68b2e98a", "flatluadata.init.debug.blob.luadata"};
+constexpr FlatFile kBlob{"flatluadata", "flatluadata.blob.dat"};
+constexpr FlatFile kInit{"flatluadata.init", "flatluadata.init.blob.luadata"};
+constexpr FlatFile kDebug{"flatluadata.init.debug", "flatluadata.init.debug.blob.luadata"};
+
+// The file's hash in the loaded game (V4 games when none is loaded): RL26 80252E7E5E35E6C5, RLL3 / RLL4 / DBC17
+// F5F078C2, ...
+QString hashOf(const AppOrchestrator* orchestrator, const FlatFile& file) {
+    const int version = orchestrator ? orchestrator->blobsetVersion() : int(CoreDefs::BlobsetVersion::V4);
+    const int platform = orchestrator ? orchestrator->platform() : 0;
+    const QString gameKey = orchestrator ? BlobsetHash::gameKeyFor(orchestrator->currentGameName()) : QString();
+    const BlobsetHash::AssetKey key{QString::fromLatin1(file.asset), u"blob"_s};
+    return BlobsetEntryRegistry::makeKey(BlobsetHash::hashForAsset(version, key, platform, gameKey));
+}
 
 QString workspacePath(const AppOrchestrator* orchestrator, const FlatFile& file) {
-    QString path = orchestrator ? orchestrator->pathFromHash(QString::fromLatin1(file.hash)) : QString();
+    QString path = orchestrator ? orchestrator->pathFromHash(hashOf(orchestrator, file)) : QString();
     if (path.isEmpty())
         path = QString::fromLatin1(file.path);
     return path.replace(u'\\', u'/');
@@ -57,6 +68,7 @@ struct Loaded {
     bool ok = false;
     QString source, error, note;
     bool writable = false;
+    std::string scriptRoot = FlatLuaData::kDefaultScriptRoot;
 };
 
 } // namespace
@@ -65,8 +77,11 @@ FlatLuaManager::FlatLuaManager(QObject* parent) : QObject(parent) {}
 
 bool FlatLuaManager::isFlatLuaHash(const QString& hexHash) {
     const QString key = BlobsetEntryRegistry::normalizeKey(hexHash);
+    if (key.isEmpty())
+        return false;
+    const AppOrchestrator* orchestrator = AppOrchestrator::instance();
     for (const FlatFile& f : {kBlob, kInit, kDebug})
-        if (key == BlobsetEntryRegistry::normalizeKey(QString::fromLatin1(f.hash)))
+        if (key == hashOf(orchestrator, f))
             return true;
     return false;
 }
@@ -94,9 +109,9 @@ void FlatLuaManager::openLuaAt(int) {
 
     // What the worker needs, read here (the orchestrator lives on this thread).
     struct Source {
-        QString blobPath, initPath, blobMod, initMod;
-        BlobsetEntry blob, init;
-        bool hasBlob = false, hasInit = false;
+        QString blobPath, initPath, blobMod, initMod, debugMod;
+        BlobsetEntry blob, init, debug;
+        bool hasBlob = false, hasInit = false, hasDebug = false;
         QString location;
         int version = 0, platform = 0;
         bool writable = false;
@@ -107,13 +122,17 @@ void FlatLuaManager::openLuaAt(int) {
     if (orchestrator->hasModFile(in.blobPath) && orchestrator->hasModFile(in.initPath)) {
         in.blobMod = orchestrator->modFilePath(in.blobPath);
         in.initMod = orchestrator->modFilePath(in.initPath);
+        const QString debugPath = workspacePath(orchestrator, kDebug);
+        if (orchestrator->hasModFile(debugPath))
+            in.debugMod = orchestrator->modFilePath(debugPath);
     }
-    in.hasBlob = BlobsetEntryRegistry::findEntry(QString::fromLatin1(kBlob.hash), in.blob);
-    in.hasInit = BlobsetEntryRegistry::findEntry(QString::fromLatin1(kInit.hash), in.init);
+    in.hasBlob = BlobsetEntryRegistry::findEntry(hashOf(orchestrator, kBlob), in.blob);
+    in.hasInit = BlobsetEntryRegistry::findEntry(hashOf(orchestrator, kInit), in.init);
+    in.hasDebug = BlobsetEntryRegistry::findEntry(hashOf(orchestrator, kDebug), in.debug);
     in.location = orchestrator->assetLocation();
     in.version = orchestrator->blobsetVersion();
     in.platform = orchestrator->platform();
-    in.writable = in.version == int(CoreDefs::BlobsetVersion::V4) && !orchestrator->modsFolderPath().isEmpty();
+    in.writable = !orchestrator->modsFolderPath().isEmpty();
 
     setBusy(true, u"Decompiling the flat Lua data..."_s);
     QPointer<FlatLuaManager> self(this);
@@ -142,7 +161,21 @@ void FlatLuaManager::openLuaAt(int) {
             out.ok = true;
             out.writable = in.writable;
             if (!in.writable)
-                out.note = u"Read only: saving needs a V4 game (its mods folder)."_s;
+                out.note = u"Read only: load the game to save into its mods folder."_s;
+            // The script folder the game's debug file names ("rll4/" in RLL4, "src/script-game/" in the V4 games),
+            // so a rebuilt one names the same scripts. Optional: the V4 one when it can't be read.
+            try {
+                QByteArray debug;
+                if (!in.debugMod.isEmpty()) {
+                    QFile d(in.debugMod);
+                    if (d.open(QIODevice::ReadOnly))
+                        debug = d.readAll();
+                } else if (in.hasDebug) {
+                    debug = BlobsetAssetReader::read(in.debug, in.location, in.version, in.platform);
+                }
+                out.scriptRoot = FlatLuaData::scriptRootOf(toStd(debug));
+            } catch (const std::exception&) {
+            }
         } catch (const std::exception& ex) {
             out.error = QString::fromUtf8(ex.what());
         }
@@ -150,8 +183,10 @@ void FlatLuaManager::openLuaAt(int) {
             if (!self)
                 return;
             self->setBusy(false);
-            if (out.ok)
+            if (out.ok) {
+                self->m_scriptRoot = out.scriptRoot;
                 emit self->luaOpened(0, path, out.source, out.writable, out.note);
+            }
             else
                 emit self->luaOpenFailed(path, out.error);
         }, Qt::QueuedConnection);
@@ -175,7 +210,8 @@ bool FlatLuaManager::saveLua(int, const QString& source, bool) {
     FlatLuaData::Compiled compiled;
     std::string error;
     int line = 0;
-    if (!FlatLuaData::compile(source.toStdString(), compiled, error, line, checkExpression)) {
+    if (!FlatLuaData::compile(source.toStdString(), compiled, error, line, checkExpression,
+                              m_scriptRoot.empty() ? std::string(FlatLuaData::kDefaultScriptRoot) : m_scriptRoot)) {
         emit luaCompileFailed(line, QString::fromStdString(error));
         return false;
     }

@@ -16,6 +16,7 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QVariantMap>
 
 #include <atomic>
@@ -205,6 +206,7 @@ protected:
 
     // Edit session: entry index -> replacement .dds file.
     QHash<int, QString> m_replacements;
+    QTemporaryDir m_pngConversions;   // Dropped PNGs, made into .dds files like the textures they replace.
     bool m_unsavedChanges = false;
     QString m_workspacePath;        // The TXPK's path in the blobset (opened from the game), else empty.
     QString m_editTemp;             // Save Changes' extraction folder while the creator runs.

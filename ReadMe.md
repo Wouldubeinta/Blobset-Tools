@@ -54,14 +54,15 @@ Manager, Vortex support, a command line, a Mesh Viewer, Xbox 360 textures and mu
   M3MP packages, meshes (3D Mesh Viewer, skinned models and PSSG scenes too), BSB Flash UI screens, WEM / BNK / FSB / FMOD audio, string tables, Lua,
   text and a Hex Viewer for everything else.
 - **Extract** a whole blobset or **Save As** single files (DDS or PNG, WEM or WAV, ...).
-- **Modify** the game with your mods (the originals are backed up first) and **Restore** them any time.
+- **Modify** the game with your mods (the originals are backed up first) and **Restore** them any time. Drop files
+  onto the Files panel to replace them; a `.png` replaces a texture in the texture's own DDS format, a `.wav` a sound.
 - **Creators**: TXPK Creator, M3MP Creator and BSB Creator to rebuild packs from extracted files.
 - **Editors**: File Mapping Editor, String Editor (the game's text, every table in every language), the Database
   Editor (teams, players and jerseys of Rugby League 26, Rugby League Live 4, Rugby League Live 3 and Rugby 25), the
   **Save Editor** and **Career Editor** (Academy and career saves of Rugby League 26, Rugby League Live 4 and Rugby
   League Live 3), the **3D Appearance Editor** (Rugby League 26 and Rugby League Live 4 players built in 3D), the
   **Commentary Editor** and **Dialogue Editor** (the commentary lines and the names it can say in Rugby League 26,
-  Rugby 25, AFL 23, Cricket 24 and Tiebreak) and the Lua editor (the games' LuaJIT scripts and the V4 games' flat
+  Rugby 25, AFL 23, Cricket 24 and Tiebreak) and the Lua editor (the games' LuaJIT scripts and their flat
   Lua data, decompiled to edit and compiled back).
 - **glTF 2.0 export** (`.glb`, for Blender) from every Mesh Viewer and the 3D Appearance Editor: textures, shape keys
   and the game's rig as the armature.
@@ -272,7 +273,14 @@ The quickest way to mod a single file:
 The replacement is copied into the mods folder at the same path
 (`Documents\Blobset Tools\games\<Game>\<Platform>\mods\...`) and the file gets a **MOD** badge. Click **Modify**
 to put it into the game. Right-click > **Remove Replacement** takes it out of the mods folder again. The replacement
-needs the same file type (a `.dds` for a `.dds`, ...).
+needs the same file type (a `.dds` for a `.dds`, ...), except for textures and sounds below.
+
+**Textures from PNGs**: a `.png` can replace any `.dds` - drop it onto the texture, or drop `<name>.png` onto the
+Files panel to replace `<name>.dds`. It's made into a `.dds` in the **same format as the texture it replaces** (BC1 /
+DXT1, BC3 / DXT5, BC5 / ATI2, BC7, sRGB, B8G8R8A8, ...), with mip maps when the original has them (a full chain at
+the PNG's size, or as many as the original has) and the same kind of header (DXT5 / ATI2 / DX10), so the game reads
+it like its own. The PNG keeps its own size, so a texture can be made bigger. The status bar says what it was made
+into (e.g. "BC7, 2048 x 2048, 12 mips"). Console textures are converted by **Modify** as usual.
 
 **Sounds (V4 games)**: a `.wav` can replace any `.wem` - drop it onto the WEM, or drop `<id>.wav` onto the Files
 panel. It's encoded as **Wwise Vorbis** by the built-in encoder (no Wwise install needed), exactly like the game's own
@@ -294,7 +302,8 @@ for the WEMs inside a sound bank, then **Save Changes** rebuilds the bank into t
 New files show straight away in the folders and files with a **MOD** badge; **Modify** puts them into the game.
 
 **Inside a TXPK or M3MP**: open it (double-click), then drag textures / files onto the ones they replace, or
-right-click > **Replace**. Replaced files show a **MOD** badge and the preview shows the new texture. Click
+right-click > **Replace** (in a TXPK a `.png` works too: it's made into a `.dds` like the texture it replaces).
+Replaced files show a **MOD** badge and the preview shows the new texture. Click
 **Save Changes** to rebuild the TXPK / M3MP into the mods folder (with the `.xml` Modify needs), then **Modify**. The
 next time you open it, the viewer shows your edited copy, so you can keep adding to it.
 
@@ -306,7 +315,8 @@ script again shows your text as you saved it. Decompiled scripts have numbered n
 write some conditions differently, but they compile to the same code. The editor is read only for bytecode Blobset Tools
 can't write back (LuaJIT 2.0, 32 bit or console scripts) and for M3MPs not opened from the game's files.
 
-**Flat Lua data** (Rugby League 26 and the other V4 games): the game's script-config tables (`flatluadata.blob.dat`
+**Flat Lua data** (Rugby League 26, Rugby 25, AFL 23, Cricket 24 and Tiebreak, and the older Rugby League Live 3,
+Rugby League Live 4 and Don Bradman Cricket 17, PC versions): the game's script-config tables (`flatluadata.blob.dat`
 with `flatluadata.init.blob.luadata`) aren't scripts but packed tables. Double-click either file and they're
 decompiled into the Lua editor as one Lua table per config module. **Check** (F7) compiles it, and **Save to Mods**
 compiles it back and writes the three flatluadata files into the mods folder; then click **Modify**. Your edited copy
@@ -324,7 +334,8 @@ opens next time.
    - In the Files panel, open the `dds_txpk` folder and double-click the `.txpk` file to load it into the TXPK Viewer.
 
 3. **Extract the TXPK**:
-   - Click **Extract All** (or **Extract Selected**) and choose the `txpk` folder above.
+   - Click **Extract All** (or **Extract Selected**) and choose the `txpk` folder above. Next to the textures it
+     writes `TXPK_List.xml`, the list the TXPK Creator rebuilds from: one entry per texture, by its path in the TXPK.
 
 ![Image 7](https://github.com/Wouldubeinta/Blobset-Tools/blob/qt6_master/readme/7.jpg?raw=true)
 

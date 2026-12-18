@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Blobset-Tools VERSION 2.1.10.86 LANGUAGES CXX)
+project(Blobset-Tools VERSION 2.1.11.88 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)

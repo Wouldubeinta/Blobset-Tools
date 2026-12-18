@@ -362,21 +362,52 @@ bool TxpkToolManager::replaceEntry(int entry, const QString& file) {
     if (m_busy || entry < 0 || entry >= m_entries.size())
         return false;
     const QString name = QFileInfo(m_entries[entry].ddsPath).fileName();
-    QFile source(file);
-    if (QFileInfo(file).suffix().compare(u"dds"_s, Qt::CaseInsensitive) != 0 || !source.open(QIODevice::ReadOnly)
-        || source.read(4) != "DDS ") {
-        setStatus(false, u"%1 needs a .dds texture (%2 isn't one)."_s.arg(name, QFileInfo(file).fileName()));
-        return false;
+
+    // A PNG: made into a .dds in the same format as the texture it replaces (BC1 - BC7, B8G8R8A8, ..., mip maps and
+    // header like it), kept in a temporary folder until Save Changes builds the TXPK.
+    QString replacement = QFileInfo(file).absoluteFilePath();
+    QString converted;
+    if (QFileInfo(file).suffix().compare(u"png"_s, Qt::CaseInsensitive) == 0) {
+        const QImage image(file);
+        if (image.isNull()) {
+            setStatus(false, u"%1 couldn't be read as an image."_s.arg(QFileInfo(file).fileName()));
+            return false;
+        }
+        QString error, description;
+        const QByteArray dds = DdsProcessor::encodeLike(image, ddsBytesFor(entry), &error, &description);
+        if (dds.isEmpty()) {
+            setStatus(false, u"%1 couldn't be made into a .dds for %2: %3"_s.arg(QFileInfo(file).fileName(), name, error));
+            return false;
+        }
+        if (!m_pngConversions.isValid()) {
+            setStatus(false, u"Could not create a temporary folder for the converted PNG."_s);
+            return false;
+        }
+        replacement = m_pngConversions.filePath(u"%1_%2.dds"_s.arg(entry).arg(QDateTime::currentMSecsSinceEpoch()));
+        QFile out(replacement);
+        if (!out.open(QIODevice::WriteOnly) || out.write(dds.constData(), dds.size()) != dds.size()) {
+            setStatus(false, u"Could not write the converted %1."_s.arg(QFileInfo(file).fileName()));
+            return false;
+        }
+        converted = description;
+    } else {
+        QFile source(file);
+        if (QFileInfo(file).suffix().compare(u"dds"_s, Qt::CaseInsensitive) != 0 || !source.open(QIODevice::ReadOnly)
+            || source.read(4) != "DDS ") {
+            setStatus(false, u"%1 needs a .dds or .png texture (%2 isn't one)."_s.arg(name, QFileInfo(file).fileName()));
+            return false;
+        }
     }
-    m_replacements.insert(entry, QFileInfo(file).absoluteFilePath());
+    m_replacements.insert(entry, replacement);
     m_unsavedChanges = true;
     emit changesChanged();
     if (entry == m_previewEntry || entry == m_currentEntry) {
         releasePreview();
         refreshPreview();
     }
-    setStatus(true, u"Replaced %1 with %2 - Save Changes to write the TXPK into the mods folder."_s
-                        .arg(name, QFileInfo(file).fileName()));
+    setStatus(true, u"Replaced %1 with %2%3 - Save Changes to write the TXPK into the mods folder."_s
+                        .arg(name, QFileInfo(file).fileName(),
+                             converted.isEmpty() ? QString() : u" (converted to the original's format: %1)"_s.arg(converted)));
     return true;
 }
 
@@ -390,14 +421,17 @@ int TxpkToolManager::replaceByName(const QStringList& pathsOrUrls) {
     for (const QString& item : std::as_const(pathsOrUrls)) {
         const QString file = toLocalPath(item);
         const QString name = QFileInfo(file).fileName();
+        // A .png replaces the .dds of the same name.
+        const QString ddsName = QFileInfo(file).suffix().compare(u"png"_s, Qt::CaseInsensitive) == 0
+                                    ? QFileInfo(file).completeBaseName() + u".dds"_s : name;
         int entry = -1;
         for (int i = 0; i < m_currentFolderFiles.size() && entry < 0; ++i)
-            if (m_currentFolderFiles[i].compare(name, Qt::CaseInsensitive) == 0)
+            if (m_currentFolderFiles[i].compare(ddsName, Qt::CaseInsensitive) == 0)
                 entry = entryForFile(i);
         if (entry < 0) {
             int matches = 0;
             for (int i = 0; i < m_entries.size(); ++i) {
-                if (QFileInfo(m_entries[i].ddsPath).fileName().compare(name, Qt::CaseInsensitive) == 0) {
+                if (QFileInfo(m_entries[i].ddsPath).fileName().compare(ddsName, Qt::CaseInsensitive) == 0) {
                     entry = i;
                     ++matches;
                 }
@@ -973,9 +1007,10 @@ QString TxpkToolManager::writeCreatorList(const QString& outDir) const {
     list.dataAlignment = m_dataAlignment;
 
     for (int i = 0; i < m_entries.size(); ++i) {
+        // One name per texture: the path stored in the TXPK. The extracted .dds is found from it (the TXPK Creator's
+        // resolveListFile(): the path, + ".dds", or ".badds" as ".dds"), so it isn't written a second time.
         ExtractFileEntry entry;
         entry.filePath = m_entries[i].storedPath;
-        entry.file = outputPath(i, false);
         entry.imageType = m_entries[i].imageType;
         list.entries.append(entry);
     }

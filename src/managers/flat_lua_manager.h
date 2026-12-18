@@ -6,7 +6,9 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
-/// FlatLuaEditor.qml: the V4 games' flat Lua data (flatluadata.blob.dat + flatluadata.init.blob.luadata, see
+#include <string>
+
+/// FlatLuaEditor.qml: the games' flat Lua data (the V4 games, Rugby League Live 3 / 4 and Don Bradman Cricket 17) (flatluadata.blob.dat + flatluadata.init.blob.luadata, see
 /// flat_lua_data.h) in the Lua editor (LuaEditor.qml, whose manager API this has: openLuaAt / checkLua / saveLua and
 /// their signals). Opened by double clicking either file; your edited copies in the mods folder are opened when
 /// they're there. Save to Mods compiles the text back and writes the three flatluadata files into the mods folder.
@@ -19,7 +21,9 @@ class FlatLuaManager : public QObject {
 public:
     explicit FlatLuaManager(QObject* parent = nullptr);
 
-    /// The flatluadata files' path hashes (V4: FNV-1a 64 of "flatluadata.blob", ...).
+    /// The flatluadata files' path hashes in the loaded game ("flatluadata" / "flatluadata.init" /
+    /// "flatluadata.init.debug" of type "blob", in the game's hash scheme: V4 FNV-1a 64 of "flatluadata.blob", V1 / V2
+    /// MurmurHash2 of "flatluadata.blob.pc", V3 FNV-1a 32 after the game key).
     static bool isFlatLuaHash(const QString& hexHash);
 
     bool busy() const { return m_busy; }
@@ -48,6 +52,7 @@ private:
 
     bool m_busy = false;
     QString m_status;
+    std::string m_scriptRoot;   // The game's debug file script folder (FlatLuaData::scriptRootOf).
 };
 
 #endif // FLAT_LUA_MANAGER_H

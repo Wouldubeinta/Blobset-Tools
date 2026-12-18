@@ -1,7 +1,8 @@
 import QtQuick
 import com.wouldymods.blobset 1.0
 
-// The V4 games' flat Lua data (flatluadata.blob.dat + flatluadata.init.blob.luadata: the script-config tables the
+// The games' flat Lua data (the V4 games, Rugby League Live 3 / 4 and Don Bradman Cricket 17; flatluadata.blob.dat +
+// flatluadata.init.blob.luadata: the script-config tables the
 // game reads without running Lua) in the Lua editor. Double clicking either file opens it; FlatLuaManager decompiles
 // the tables into Lua, and Save to Mods compiles them back into the three flatluadata files in the mods folder.
 Item {
