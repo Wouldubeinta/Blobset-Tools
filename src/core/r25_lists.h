@@ -26,6 +26,9 @@ const QStringList& teamTypes();          // clubType: 0 Domestic, 1 Internationa
 const QStringList& movementProfiles();   // 0 Default, 1 Heavy
 const QStringList& temperaments();       // 0 Cautious, 1 Balanced, 2 Aggressive
 const QStringList& photogrammetry();     // photogrammetryStatus
+// The club emblems (paDecalIdOrIcon.m_iconIndex = position): the game's ClubIcons (intermediatelua/convant/
+// clublist.lua), "custom" first. Logos: ui\club_logos\large_mirrored\<name>.
+const QStringList& clubIcons();
 } // namespace R25Lists
 
 #endif // R25_LISTS_H

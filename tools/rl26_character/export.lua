@@ -71,6 +71,8 @@ for k,v in pairs(am.options.player) do
     local d = {derived=true}
     local a,b,c = body:match('optionMatchesName%(arg_[%d_]+, "([^"]+)", "([^"]+)", "([^"]+)"%)')
     if a then d.kind="match"; d.option=a; d.list=b; d.name=c
+      local sc = body:match('optionMatchesName%(arg_[%d_]+, "[^"]+", "[^"]+", "[^"]+"%) and ([%d%.]+) or 0')
+      if sc and tonumber(sc) ~= 1 then d.scale = tonumber(sc) end
     else
       local s, i1, i2, o1, o2 = body:match('clampScale%(arg_[%d_]+, "([^"]+)", {%s*([%-%d%.]+),%s*([%-%d%.]+)%s*}, {%s*([%-%d%.]+),%s*([%-%d%.]+)%s*}%)')
       if s then d.kind="clamp"; d.option=s; d["in"]={tonumber(i1),tonumber(i2)}; d.out={tonumber(o1),tonumber(o2)}

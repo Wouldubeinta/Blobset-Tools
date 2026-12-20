@@ -65,7 +65,7 @@ for t in M['uniformTop']['items']:
 opts = {}
 for k, v in O.items():
     if v.get('derived'):
-        opts[k] = {kk: v[kk] for kk in ('kind', 'option', 'list', 'name', 'in', 'out') if kk in v}
+        opts[k] = {kk: v[kk] for kk in ('kind', 'option', 'list', 'name', 'in', 'out', 'scale') if kk in v}
     else:
         opts[k] = {kk: v[kk] for kk in ('type', 'default', 'range', 'byteSize', 'noSave') if v.get(kk) is not None}
 out = {'maps': maps, 'options': opts, 'blendShapes': [{'option': b['option'], 'name': b['name']} for b in d['blendShapes']],

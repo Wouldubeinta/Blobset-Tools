@@ -59,8 +59,9 @@ Manager, Vortex support, a command line, a Mesh Viewer, Xbox 360 textures and mu
 - **Creators**: TXPK Creator, M3MP Creator and BSB Creator to rebuild packs from extracted files.
 - **Editors**: File Mapping Editor, String Editor (the game's text, every table in every language), the Database
   Editor (teams, players and jerseys of Rugby League 26, Rugby League Live 4, Rugby League Live 3 and Rugby 25), the
-  **Save Editor** and **Career Editor** (Academy and career saves of Rugby League 26, Rugby League Live 4 and Rugby
-  League Live 3), the **3D Appearance Editor** (Rugby League 26 and Rugby League Live 4 players built in 3D), the
+  **Save Editor** and **Career Editor** (Academy and career saves of Rugby League 26, Rugby 25, Rugby League Live 4
+  and Rugby League Live 3), the **3D Appearance Editor** (Rugby League 26, Rugby 25 and Rugby League Live 4 players
+  built in 3D), the
   **Commentary Editor** and **Dialogue Editor** (the commentary lines and the names it can say in Rugby League 26,
   Rugby 25, AFL 23, Cricket 24 and Tiebreak) and the Lua editor (the games' LuaJIT scripts and their flat
   Lua data, decompiled to edit and compiled back).
@@ -389,12 +390,14 @@ own fields, so each game shows the fields it has; Rugby League Live 3's older la
 Database Editor reads it.
 
 - **Teams**: names, team type, affiliation, logo, colours, supporters, commentary, home grounds (with custom names),
-  the squad (up to 64 players), every lineup the game has (NRL 2026, League, Nines, Union, ...) with shirt numbers,
-  captain / goal kicker / play makers, and the feeder clubs.
+  the squad (up to 64 players), every lineup the game has (NRL 2026, League, Nines, Union, ...; Rugby 25: its Union
+  lineup) with shirt numbers, captain / goal kicker / play makers, and the feeder clubs (not Rugby 25, which doesn't
+  use them).
 - **Jerseys**: each team's uniforms (up to 20 in RL26, 8 in RLL4 / Rugby 25, 6 in RLL3): add a copy, remove, rename,
   hide, pick which one the game uses for home, away, the special rounds and Nines, and edit the jersey, shorts and socks
   layers and colours, the decals (position, scale, rotation, flip), the name and number fonts and colours, and the
-  headwear. Export / Import copies a team's whole set of jerseys to another team.
+  headwear. Export / Import copies a team's whole set of jerseys to another team. Drag the splitter between the
+  jersey list and its fields to give the fields more room.
 - **Players**: identity (names, jersey name and number, date of birth, height, weight, club, positions, countries,
   State of Origin / City v Country / All Stars, contract, commentary name), the ratings, personality and perk,
   career numbers and match stats, and the **Appearance** (face, hair, body, gear, tattoos), also in 3D with the
@@ -425,7 +428,8 @@ RLL3's logo, supporters, countries, manufacturer and licensed jersey, and RLL4's
 stadiums, countries, manufacturer and licensed jersey are picked by name from Wouldy's lists. Rugby 25's team type,
 affiliation and stadium, and its players' positions (the 23 union and league roles), countries, movement profile,
 temperament, conversion style and photogrammetry status are drop downs too (Wouldy's R25 lists); Rugby 25 doesn't
-use State of Origin, City v Country or All Stars, so they aren't shown.
+use State of Origin, City v Country, All Stars, the Origin rep numbers, feeder clubs or its League / Nines lineups,
+so they aren't shown.
 
 Based on Wouldy's RL26 and RLL3 Database Editors (C#).
 
@@ -436,6 +440,7 @@ Based on Wouldy's RL26 and RLL3 Database Editors (C#).
 | Game | Save |
 |---|---|
 | Rugby League 26 | `Saved Games\Rugby League 26\Profile\AcademyData000.SAV` |
+| Rugby 25 | `Saved Games\Rugby 25\Profile\AcademyData000.SAV` |
 | Rugby League Live 4 | `Documents\My Games\Rugby League Live 4\Profile\AcademyData000.SAV` |
 | Rugby League Live 3 | `Documents\My Games\Rugby League Live 3\FED000.SAV` |
 
@@ -443,8 +448,14 @@ Based on Wouldy's RL26 and RLL3 Database Editors (C#).
   game's own vector logos from `Decals\DecalData.SAV`), supporters, commentary, stadiums (custom stadium names from
   `Levels\LevelData.SAV`), jerseys, roster and lineups / roles (what each game has).
 - **Players**: details, ratings, appearance and stats; add players from the game's database or the save's Academy
-  players.
-- Add and delete teams and players, save them as `.tem` / `.ply` files, and a **Raw** tab for each record's bytes.
+  players (Rugby 25: the game's players come from the loaded blobset's database, with their club, position and
+  rating).
+- **Rugby 25**: the commentary names are drop downs of the names the game can say, a custom team made in the game
+  shows its logo as Custom, custom logos (`Decals\DecalData.SAV`) and stadiums (`Levels\LevelData.SAV`) are picked
+  by name, and only the Union lineups are listed (the game doesn't play its League / Nines ones). Names keep their
+  accents (the save's text is UTF-8).
+- Add and delete teams and players, save them as `.tem` / `.ply` files (not Rugby 25), and a **Raw** tab for each
+  record's bytes.
 - **Save** writes the save back (encoded and checksummed the way the game wants); the file you opened is backed up
   first.
 
@@ -452,20 +463,34 @@ Based on Wouldy's RLL3 and RLL4 Save Editors (C#).
 
 ### Career Editor
 
-**Tools > Career Editor** opens a career save (`Career000\CareerData.SAV` in Rugby League 26 / Rugby League Live 4,
-`CAR000.SAV` in Rugby League Live 3): every team and player of the career, plus its **Settings**, **Team / Player
-Selection**, **Player Status** (injuries, suspensions, Origin camps), **Contracts**, **Retirements**, **Ladder** and
-**Fixtures**.
+**Tools > Career Editor** opens a career save (`Career000\CareerData.SAV` in Rugby League 26, Rugby 25 and Rugby
+League Live 4, `CAR000.SAV` in Rugby League Live 3): every team and player of the career, plus its **Settings**,
+**Team / Player Selection**, **Player Status** (injuries, suspensions, Origin camps), **Contracts**, **Retirements**,
+**Ladder** and **Fixtures** (click a played match for its stats and both teams' player stats and ratings).
+
+Rugby 25:
+
+- **Career Settings**: Half Length (5, 7, 10, 15, 20 or 40 minutes), Match Difficulty (Easiest - Hardest), Coach
+  Recruiting Difficulty (Always Get Your Player / Realistic), Injuries (None / Reduced / Realistic) and Salary Cap
+  Enforced, as the game shows them.
+- **Ladder**: W, L, D, bonus points (BP), for / against, points and each team's last five results (Past 5), with
+  each competition's own points and bonus point rules (Top 14 / Pro D2: a win by 3 or more tries more than the
+  opponent and a loss by 5 or less; URC / Premiership: 4 or more tries and a loss by 7 or less).
+- **Match stats**: the game's Match Summary (tries, conversions, penalty and drop goals, territory, possession,
+  metres and kick metres gained, line breaks, tackles, missed tackles, penalties conceded, handling errors, lineout
+  / scrum / ruck / maul wins and cards) and its player stats columns (MINS, AR, P, T, MT, TB, LB, K, KMG, TA, HE,
+  PC, TRIES, C, FG, PG). Fixtures are shown at the home club's ground.
 
 Based on Wouldy's RLL3 and RLL4 Career Save Editors (C#).
 
 ### 3D Appearance Editor
 
-Rugby League 26 and Rugby League Live 4: the **3D Appearance Editor** button on the Appearance tab of the Database,
+Rugby League 26, Rugby 25 and Rugby League Live 4: the **3D Appearance Editor** button on the Appearance tab of the Database,
 Save and Career Editors builds the player in 3D from their appearance, the way the game does: the head, hair, beard,
 body, kit and boots models, with the skin, eyes, hair, beard and cap textures made like the game's character creator
 makes them. Players wear a team jersey: the **Kit** list has the player's teams' kits (RLL4: and the licensed
-jerseys), Plain, and in Rugby League 26 every licensed kit of the game. The appearance fields are beside the player (sliders and the game's
+jerseys), Plain, and in Rugby League 26 every licensed kit of the game; it's in the **Jersey** section of the
+appearance fields. The appearance fields are beside the player (sliders and the game's
 lists of heads, hair styles, beards, boots, ...), and every change shows straight away.
 
 - **Whole Body** / **Face** views, **Textures** and **Wireframe** on / off.

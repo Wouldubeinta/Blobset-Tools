@@ -7,6 +7,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <utility>
 
@@ -15,6 +16,13 @@ using namespace Qt::StringLiterals;
 namespace {
 
 #include "rl26_character_data.inc"
+#include "r25_character_data.inc"
+
+std::atomic<int> g_game{0};   // Rl26Character::Game
+
+bool isR25() {
+    return g_game.load() == int(Rl26Character::Game::R25);
+}
 
 // One of the game's item maps (AssetMapItems.<name>): how its model paths are made, and its items.
 struct ItemMap {
@@ -55,48 +63,54 @@ ItemMap readItemMap(const QJsonObject& def) {
     return map;
 }
 
+Data loadData(const unsigned char* bytes, qsizetype size) {
+    Data out;
+    const QByteArray json = qUncompress(bytes, size);
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    const QJsonObject maps = root.value(u"maps"_s).toObject();
+    for (auto it = maps.begin(); it != maps.end(); ++it)
+        out.maps.insert(it.key(), readItemMap(it.value().toObject()));
+    const QJsonObject textures = root.value(u"textures"_s).toObject();
+    out.textureGroups = textures.value(u"groups"_s).toObject();
+    const QJsonObject textureMaps = textures.value(u"maps"_s).toObject();
+    for (auto it = textureMaps.begin(); it != textureMaps.end(); ++it)
+        out.textureMaps.insert(it.key(), readItemMap(it.value().toObject()));
+    bool first = true;
+    for (const QJsonValue& v : textures.value(u"hairColours"_s).toArray()) {
+        const QJsonObject c = v.toObject();
+        const QJsonArray rgb = c.value(u"colour"_s).toArray();
+        const int guid = c.value(u"guid"_s).toInt();
+        out.hairColours.insert(guid, {float(rgb.at(0).toDouble()), float(rgb.at(1).toDouble()), float(rgb.at(2).toDouble())});
+        out.hairColourOrder.append(guid);
+        if (first)
+            out.firstHairColour = guid;
+        first = false;
+    }
+    for (const QJsonValue& v : root.value(u"kits"_s).toArray()) {
+        const QJsonObject k = v.toObject();
+        Rl26Character::Kit kit;
+        kit.name = k.value(u"name"_s).toString();
+        kit.sex = k.value(u"sex"_s).toString() == u"f"_s ? 1 : 0;
+        for (const QString& part : {u"uniformTop"_s, u"uniformBottom"_s, u"uniformSocks"_s})
+            if (k.contains(part))
+                kit.options.insert(part, k.value(part).toInt());
+        out.kits.append(kit);
+    }
+    out.options = root.value(u"options"_s).toObject();
+    for (const QJsonValue& v : root.value(u"blendShapes"_s).toArray()) {
+        const QJsonObject s = v.toObject();
+        out.shapes.append({s.value(u"option"_s).toString(), s.value(u"name"_s).toString()});
+    }
+    return out;
+}
+
 const Data& data() {
-    static const Data d = [] {
-        Data out;
-        const QByteArray json = qUncompress(kRl26CharacterData, qsizetype(sizeof(kRl26CharacterData)));
-        const QJsonObject root = QJsonDocument::fromJson(json).object();
-        const QJsonObject maps = root.value(u"maps"_s).toObject();
-        for (auto it = maps.begin(); it != maps.end(); ++it)
-            out.maps.insert(it.key(), readItemMap(it.value().toObject()));
-        const QJsonObject textures = root.value(u"textures"_s).toObject();
-        out.textureGroups = textures.value(u"groups"_s).toObject();
-        const QJsonObject textureMaps = textures.value(u"maps"_s).toObject();
-        for (auto it = textureMaps.begin(); it != textureMaps.end(); ++it)
-            out.textureMaps.insert(it.key(), readItemMap(it.value().toObject()));
-        bool first = true;
-        for (const QJsonValue& v : textures.value(u"hairColours"_s).toArray()) {
-            const QJsonObject c = v.toObject();
-            const QJsonArray rgb = c.value(u"colour"_s).toArray();
-            const int guid = c.value(u"guid"_s).toInt();
-            out.hairColours.insert(guid, {float(rgb.at(0).toDouble()), float(rgb.at(1).toDouble()), float(rgb.at(2).toDouble())});
-            out.hairColourOrder.append(guid);
-            if (first)
-                out.firstHairColour = guid;
-            first = false;
-        }
-        for (const QJsonValue& v : root.value(u"kits"_s).toArray()) {
-            const QJsonObject k = v.toObject();
-            Rl26Character::Kit kit;
-            kit.name = k.value(u"name"_s).toString();
-            kit.sex = k.value(u"sex"_s).toString() == u"f"_s ? 1 : 0;
-            for (const QString& part : {u"uniformTop"_s, u"uniformBottom"_s, u"uniformSocks"_s})
-                if (k.contains(part))
-                    kit.options.insert(part, k.value(part).toInt());
-            out.kits.append(kit);
-        }
-        out.options = root.value(u"options"_s).toObject();
-        for (const QJsonValue& v : root.value(u"blendShapes"_s).toArray()) {
-            const QJsonObject s = v.toObject();
-            out.shapes.append({s.value(u"option"_s).toString(), s.value(u"name"_s).toString()});
-        }
-        return out;
-    }();
-    return d;
+    if (isR25()) {
+        static const Data r25 = loadData(kR25CharacterData, qsizetype(sizeof(kR25CharacterData)));
+        return r25;
+    }
+    static const Data rl26 = loadData(kRl26CharacterData, qsizetype(sizeof(kRl26CharacterData)));
+    return rl26;
 }
 
 const ItemMap* itemMap(const QString& name) {
@@ -130,7 +144,47 @@ class Resolver {
 public:
     explicit Resolver(const Rl26Character::Options& options) : m_options(options) {}
 
-    int opt(const QString& name) const { return int(m_options.value(name, 0)); }
+    int opt(const QString& name) const {
+        if (!isR25())
+            return int(m_options.value(name, 0));
+        return optional(name).value_or(-1);
+    }
+
+    // Rugby 25 (getOption): a stored value, a "...Derived" option, else the option's default (an item's name means its
+    // guid). Empty: the derived option has no item (a hair top without sides).
+    std::optional<int> optional(const QString& name) const {
+        if (const auto it = m_options.constFind(name); it != m_options.constEnd())
+            return int(it.value());
+        if (name.endsWith(u"Derived"_s))
+            return derived(name);
+        const QJsonValue d = data().options.value(name).toObject().value(u"default"_s);
+        if (d.isString()) {
+            const QJsonObject* it = itemByName(name, d.toString());
+            return it ? it->value(u"guid"_s).toInt() : 0;
+        }
+        return d.isDouble() ? int(d.toDouble()) : 0;
+    }
+
+    bool tier1() const { return item(u"tier1head"_s, optional(u"head"_s)) != nullptr; }
+
+    // assetmap.lua's hairTopDerived, moustacheDerived, ...: a scanned head's own (head + 1000), else the player's; the
+    // hair sides: the hair top's "side" / "side2" item.
+    std::optional<int> derived(const QString& name) const {
+        const QString base = name.chopped(7);
+        if (base == u"hairTop"_s || base == u"moustache"_s || base == u"sideburns"_s || base == u"chinhair"_s)
+            return tier1() ? optional(u"head"_s).value_or(0) + 1000 : optional(base);
+        if (base == u"hairSide"_s || base == u"hairSide2"_s) {
+            const QJsonObject* top = item(u"hairTop"_s, optional(u"hairTopDerived"_s));
+            const QString field = base == u"hairSide"_s ? u"side"_s : u"side2"_s;
+            if (!top || !truthy(*top, field))
+                return std::nullopt;
+            if (tier1())
+                return optional(u"head"_s).value_or(0) + 1000;
+            const QJsonObject* side = itemByName(base, top->value(field).toString());
+            return side ? std::optional<int>(side->value(u"guid"_s).toInt()) : std::nullopt;
+        }
+        return 0;
+    }
 
     // getPermutationItemByGuid: the permutation's item ("Male", "gearA", "long", ...), {} = no suffix,
     // nullopt = no model (noModelMissingPermutations).
@@ -203,8 +257,64 @@ public:
         return modelByItem(item(mapName, guid), mapName, overrides);
     }
 
+    // Rugby 25's modelSlots[slot].filename: getModelFileName(option, list) for each slot, the hair and beard from the
+    // "...Derived" options. Checked against the game's Lua on 45,000 random lookups.
+    QHash<QString, QString> resolveR25() const {
+        QHash<QString, QString> out;
+        const bool hide = opt(u"hideBody"_s) == 1;
+        const bool scanned = tier1();
+        if (!hide) {
+            out[u"head"_s] = scanned ? modelByGuid(optional(u"head"_s), u"tier1head"_s) : modelByGuid(0, u"head"_s);
+            // The body's sleeves: the top's (its topType permutation's "sleeve"); none without a top.
+            int sleeve = 0;
+            if (const QJsonObject* top = item(u"uniformTop"_s, optional(u"uniformTop"_s)); top && itemMap(u"uniformTop"_s)) {
+                const std::optional<QJsonObject> p = permutationItem(*itemMap(u"uniformTop"_s), opt(u"topType"_s), *top, u"topType"_s);
+                sleeve = p ? p->value(u"sleeve"_s).toInt(-1) : -1;
+            }
+            out[u"body"_s] = modelByGuid(optional(u"body"_s), u"body"_s, {{u"sleeve"_s, sleeve}});
+        }
+        out[u"top"_s] = modelByGuid(optional(u"uniformTop"_s), u"uniformTop"_s);
+        out[u"bottom"_s] = modelByGuid(optional(u"uniformBottom"_s), u"uniformBottom"_s);
+        out[u"socks"_s] = modelByGuid(optional(u"uniformSocks"_s), u"uniformSocks"_s);
+        out[u"shoes"_s] = modelByGuid(optional(u"shoes"_s), u"shoes"_s);
+        if (hide)
+            return out;
+        // The helmet's hair gear (its base item's): hair under headgear.
+        const QJsonObject* helmet = item(u"helmet"_s, optional(u"helmet"_s));
+        if (helmet && helmet->contains(u"baseItemName"_s))
+            helmet = itemByName(u"helmet"_s, helmet->value(u"baseItemName"_s).toString());
+        const int gear = opt(u"cutsceneHeadwearOff"_s) == 1 ? 0 : (helmet ? helmet->value(u"gear"_s).toInt(0) : 0);
+        for (const QString& slot : {u"hairTop"_s, u"hairSide"_s, u"hairSide2"_s})
+            out[slot] = modelByGuid(optional(slot + u"Derived"_s), slot, {{u"hairGear"_s, gear}});
+        for (const QString& slot : {u"moustache"_s, u"sideburns"_s, u"chinhair"_s})
+            out[slot] = modelByGuid(optional(slot + u"Derived"_s), slot);
+        // The hair cap: a scanned head's own (head + 100), else with the hair top's cap texture and / or a beard.
+        std::optional<int> capGuid;
+        if (scanned) {
+            capGuid = optional(u"head"_s).value_or(0) + 100;
+        } else {
+            const QJsonObject* top = item(u"hairTop"_s, optional(u"hairTopDerived"_s));
+            const bool cap = top && truthy(*top, u"colTexture_cap"_s);
+            bool beard = false;
+            if (opt(u"sex"_s) != 1)
+                for (const QString& k : {u"moustache"_s, u"sideburns"_s, u"chinhair"_s}) {
+                    const QJsonObject* b = item(k, optional(k + u"Derived"_s));
+                    beard = beard || (b && !truthy(*b, u"noModel"_s));
+                }
+            if (cap)
+                capGuid = beard ? 2 : 0;
+            else if (beard)
+                capGuid = 1;
+        }
+        out[u"hairCap"_s] = modelByGuid(capGuid, u"hairCap"_s);
+        out[u"headWear"_s] = modelByGuid(optional(u"helmet"_s), u"helmet"_s);
+        return out;
+    }
+
     // assetmap.lua's modelSlots[slot].filename.
     QHash<QString, QString> resolve() const {
+        if (isR25())
+            return resolveR25();
         QHash<QString, QString> out;
         const int head = opt(u"head"_s);
         const bool tier1 = item(u"tier1head"_s, head) != nullptr;
@@ -307,7 +417,28 @@ double scriptValue(const QString& name, const Rl26Character::Options& options, i
     if (kind == u"match"_s) {
         const QJsonObject* it = item(o.value(u"list"_s).toString(),
                                      int(scriptValue(o.value(u"option"_s).toString(), options, depth + 1)));
-        return it && it->value(u"name"_s).toString() == o.value(u"name"_s).toString() ? 1 : 0;
+        // "optionMatchesName(...) and 0.7 or 0": the weight it gives (1 unless the script says).
+        return it && it->value(u"name"_s).toString() == o.value(u"name"_s).toString() ? o.value(u"scale"_s).toDouble(1) : 0;
+    }
+    if (kind == u"other"_s && isR25()) {
+        // Rugby 25's own (assetmap.lua): the helmet's (its base item's) ear flags, the hair top's headwear shape, ...
+        if (name == u"ears_pinned"_s || name == u"ears_headstrapping"_s) {
+            const QJsonObject* h = item(u"helmet"_s, int(options.value(u"helmet"_s, 0)));
+            if (h && h->contains(u"baseItemName"_s))
+                h = itemByName(u"helmet"_s, h->value(u"baseItemName"_s).toString());
+            return h && truthy(*h, name) ? 1 : 0;
+        }
+        if (name.startsWith(u"headwear_hair_"_s)) {
+            const QJsonObject* a = item(u"hairTop"_s, int(options.value(u"hairTop"_s, 0)));
+            return a && a->value(u"headwearBlendshape"_s).toString() == name ? 1 : 0;
+        }
+        if (name == u"isTier1"_s)
+            return options.value(u"head"_s, 0) != 0 ? 1 : 0;
+        if (name == u"clipMorph_bodyShape"_s)
+            return 1;
+        if (name.endsWith(u"Derived"_s))
+            return Resolver(options).optional(name).value_or(0);
+        return 0;
     }
     if (kind == u"other"_s) {
         if (name == u"ears_pinned"_s || name == u"ears_headstrapping"_s) {
@@ -329,6 +460,10 @@ double scriptValue(const QString& name, const Rl26Character::Options& options, i
     const auto stored = options.constFind(name);
     if (stored == options.constEnd()) {
         const QJsonValue d = o.value(u"default"_s);
+        if (d.isString() && isR25()) {   // An item's name: its guid.
+            const QJsonObject* it = itemByName(name, d.toString());
+            return it ? it->value(u"guid"_s).toInt() : 0;
+        }
         return d.isDouble() ? d.toDouble() : 0;
     }
     if (o.value(u"type"_s).toString() == u"slider"_s) {
@@ -342,6 +477,14 @@ double scriptValue(const QString& name, const Rl26Character::Options& options, i
 } // namespace
 
 namespace Rl26Character {
+
+void setGame(Game game) {
+    g_game.store(int(game));
+}
+
+Game game() {
+    return isR25() ? Game::R25 : Game::Rl26;
+}
 
 const QStringList& slotNames() {
     static const QStringList s = {u"body"_s, u"head"_s, u"top"_s, u"bottom"_s, u"socks"_s, u"shoes"_s,
@@ -506,6 +649,9 @@ QList<Choice> choices(const QString& option, int sex) {
         const int guid = it.value(u"guid"_s).toInt();
         if (seen.contains(guid) || (option == u"head"_s && guid == 0))
             continue;
+        // Rugby 25's scanned players' own hair and beards (guid 1000+, "tier1") and the hidden items aren't picked.
+        if (isR25() && (truthy(it, u"tier1"_s) || truthy(it, u"hidden"_s)))
+            continue;
         const QString itemSex = it.value(u"sex"_s).toString();
         if (option != u"sex"_s && !itemSex.isEmpty() && !itemSex.contains(sex == 1 ? u'f' : u'm'))
             continue;
@@ -536,7 +682,9 @@ bool affectsModels(const QString& option) {
     static const QSet<QString> keys = {
         u"sex"_s, u"head"_s, u"hideBody"_s, u"hairTop"_s, u"hairSide"_s, u"hairSide2"_s, u"moustache"_s,
         u"chinhair"_s, u"sideburns"_s, u"helmet"_s, u"shoes"_s, u"uniformTop"_s, u"uniformBottom"_s,
-        u"uniformSocks"_s, u"hairTexture_cap"_s, u"topType"_s, u"sockType"_s, u"sockHeight"_s};
+        u"uniformSocks"_s, u"hairTexture_cap"_s, u"topType"_s, u"sockType"_s, u"sockHeight"_s,
+        // Rugby 25
+        u"body"_s, u"eyewear"_s, u"cutsceneHeadwearOff"_s};
     return keys.contains(option);
 }
 
@@ -626,7 +774,9 @@ QList<TextureLayer> layerGroup(const QString& group, const Options& options) {
         else if (e.contains(u"guidNameFrom"_s)) {
             // A field of the player's beard item ("colTexture_cap").
             const QString from = e.value(u"guidNameFrom"_s).toString();
-            const QJsonObject* source = item(from, int(options.value(from, 0)));
+            // Rugby 25: the item of its "...Derived" option (a scanned head's own beard).
+            const QJsonObject* source = isR25() ? item(from, Resolver(options).optional(from + u"Derived"_s))
+                                                : item(from, int(options.value(from, 0)));
             const QString name = source ? source->value(e.value(u"guidNameField"_s).toString()).toString() : QString();
             if (!name.isEmpty())
                 it = textureItem(mapName, std::nullopt, name);
@@ -675,7 +825,179 @@ QString hairField(const QString& slot, const QString& field, const Options& opti
 
 } // namespace
 
+namespace {
+
+// Rugby 25's materials (assetmap.lua's modelSlots[...].materialConfig): the skin from its layer groups as RL26's; the
+// hair (every hair model) from the hair top's textures (colTexture / 2 / 3: hairMaterial / 02 / 03), the beard parts
+// from their items' (the moustache from beard01), the caps from the hair top's / beards' cap textures, the headwear
+// from the helmet's, tinted with the four headwear colours, the boots from their left / right textures.
+MaterialTexture materialTextureR25(const QString& slot, const QString& material, const Options& options) {
+    MaterialTexture out;
+    const Resolver resolver(options);
+    const auto single = [&](const QString& path, const QString& style) {
+        out.kind = path.isEmpty() ? MaterialTexture::Kind::None : MaterialTexture::Kind::Single;
+        out.path = path;
+        out.style = style;
+    };
+    const auto colours = [&](const QString& first, const QString& second) {
+        out.coloured = true;
+        out.colour1 = hairColour(first, options);
+        out.colour2 = hairColour(second, options);
+    };
+    // The hair top the hair textures come from (a scanned head's own).
+    const QJsonObject* top = item(u"hairTop"_s, resolver.optional(u"hairTopDerived"_s));
+    const auto topField = [&](const QString& field) { return top ? top->value(field).toString() : QString(); };
+
+    if (slot == u"head"_s) {
+        if (material == u"eyes_clear_mat"_s) {
+            out.kind = MaterialTexture::Kind::Hidden;   // The clear coat over the eyes.
+            return out;
+        }
+        if (material == u"eyelashes_mat"_s) {
+            single(u"characters/hair/textures/eyelashStrand_straight_col"_s, u"lash"_s);
+            out.coloured = true;   // RedColour: black.
+            out.gloss = 0.35f;
+            return out;
+        }
+        const QJsonObject* scanned = item(u"tier1head"_s, int(options.value(u"head"_s, 0)));
+        const bool ownMaps = scanned && !truthy(*scanned, u"tier2"_s);   // A tier 1 head's own "mat" / normal maps.
+        out.kind = MaterialTexture::Kind::Layers;
+        if (material == u"eyes_mat"_s) {
+            out.style = u"eyes"_s;
+            out.layers = layerGroup(u"eyesColourLayers"_s, options);
+            TextureLayer normal, gloss;
+            normal.path = texturePath(u"eye_textures_base"_s, u"eye_nrm"_s);
+            gloss.path = texturePath(u"eye_textures_base"_s, u"eye_mat"_s);
+            normal.blend = gloss.blend = u"creator_copy"_s;
+            out.normalLayers = {normal};
+            out.glossLayers = {gloss};
+            out.gloss = 0.85f;
+            return out;
+        }
+        out.style = u"skin"_s;
+        out.layers = layerGroup(scanned ? u"tier1_headColourLayers"_s : u"headColourLayers"_s, options);
+        out.normalLayers = layerGroup(ownMaps ? u"tier1_headNormalLayers"_s : u"headNormalLayers"_s, options);
+        out.glossLayers = layerGroup(ownMaps ? u"tier1_headMaterialLayers"_s : u"headMaterialLayers"_s, options);
+        return out;
+    }
+    if (slot == u"body"_s) {
+        out.kind = MaterialTexture::Kind::Layers;
+        out.style = u"skin"_s;
+        out.layers = layerGroup(u"bodyColourLayers"_s, options);
+        out.normalLayers = layerGroup(u"bodyNormalLayers"_s, options);
+        out.glossLayers = layerGroup(u"bodyMaterialLayers"_s, options);
+        return out;
+    }
+    if (slot == u"hairTop"_s || slot == u"hairSide"_s || slot == u"hairSide2"_s) {
+        if (material == u"hairMaterial_extra"_s) {
+            // A hair band (its texture option) or a hair tie (none: the hair top has neither).
+            if (!top || !(truthy(*top, u"hairBand"_s) || truthy(*top, u"hairTie"_s)))
+                return out;
+            if (truthy(*top, u"hairBand"_s)) {
+                const QJsonObject* band = textureItem(u"headBand_textures_col"_s, int(options.value(u"hairBandTexture"_s, 0)), {});
+                single(band ? texturePath(u"headBand_textures_col"_s, band->value(u"name"_s).toString()) : QString(), u"extra"_s);
+            } else {
+                const QJsonObject* tie = textureItem(u"hairTie_textures_col"_s, 0, {});
+                single(tie ? texturePath(u"hairTie_textures_col"_s, tie->value(u"name"_s).toString()) : QString(), u"extra"_s);
+            }
+            return out;
+        }
+        const QString suffix = material == u"hairMaterial02"_s ? u"2"_s : material == u"hairMaterial03"_s ? u"3"_s : QString();
+        single(texturePath(u"hairColMap_textures"_s, topField(u"colTexture"_s + suffix)), u"hair"_s);
+        colours(u"hairColour1"_s, u"hairColour2"_s);
+        out.gloss = 0.52f;
+        return out;
+    }
+    if (slot == u"hairCap"_s) {
+        if (material == u"beardCap_mat"_s) {
+            // Only with a beard (a man's moustache, sideburns or chin hair that has a model).
+            bool beard = false;
+            if (int(options.value(u"sex"_s, 0)) != 1)
+                for (const QString& k : {u"moustache"_s, u"sideburns"_s, u"chinhair"_s}) {
+                    const QJsonObject* b = item(k, resolver.optional(k + u"Derived"_s));
+                    beard = beard || (b && !truthy(*b, u"noModel"_s));
+                }
+            out.kind = MaterialTexture::Kind::Layers;
+            out.style = u"cap"_s;
+            if (beard)
+                out.layers = layerGroup(u"beardCapColourLayers"_s, options);
+            colours(u"beardColour1"_s, u"beardColour1"_s);
+            if (out.layers.isEmpty())
+                out.kind = MaterialTexture::Kind::Hidden;
+            return out;
+        }
+        single(texturePath(u"hairCap_col"_s, topField(u"colTexture_cap"_s)), u"cap"_s);
+        colours(u"hairColour1"_s, u"hairColour1"_s);
+        out.gloss = 0.35f;   // Stubble over the scalp: matt.
+        if (out.kind == MaterialTexture::Kind::None)
+            out.kind = MaterialTexture::Kind::Hidden;
+        return out;
+    }
+    if (slot == u"moustache"_s || slot == u"chinhair"_s || slot == u"sideburns"_s) {
+        // moustacheColourLayers is beard01_col; the chin hair's and sideburns' are their items' colTexture.
+        const QJsonObject* beard = item(slot, resolver.optional(slot + u"Derived"_s));
+        const QString name = slot == u"moustache"_s ? u"beard01_col"_s : beard ? beard->value(u"colTexture"_s).toString() : QString();
+        single(texturePath(u"beardColMap_textures"_s, name), u"hair"_s);
+        colours(u"beardColour1"_s, u"beardColour2"_s);
+        out.gloss = 0.45f;
+        return out;
+    }
+    // An item's own colour texture (+ its "mat" and normal maps), tinted by `tintOptions` ("creator_fourtint").
+    const auto tintedItem = [&](const QString& colour, const QString& mat, const QString& nrm, const QString& prefix,
+                                const QStringList& tintOptions, const QString& style) {
+        const QJsonObject* colourItem = textureItem(prefix + u"_col"_s, std::nullopt, colour);
+        TextureLayer layer;
+        layer.path = texturePath(prefix + u"_col"_s, colour);
+        layer.blend = colourItem ? colourItem->value(u"blend"_s).toString(u"creator_copy"_s) : u"creator_copy"_s;
+        for (const QString& stem : tintOptions)
+            layer.tints.append({float(options.value(stem + u"_r"_s, 255)), float(options.value(stem + u"_g"_s, 255)),
+                                float(options.value(stem + u"_b"_s, 255))});
+        if (layer.path.isEmpty())
+            return;
+        out.kind = MaterialTexture::Kind::Layers;
+        out.style = style;
+        out.layers = {layer};
+        TextureLayer normal, gloss;
+        normal.path = texturePath(prefix + u"_nrm"_s, nrm);
+        gloss.path = texturePath(prefix + u"_mat"_s, mat);
+        normal.blend = gloss.blend = u"creator_copy"_s;
+        if (!normal.path.isEmpty())
+            out.normalLayers = {normal};
+        if (!gloss.path.isEmpty())
+            out.glossLayers = {gloss};
+        out.gloss = 0.55f;
+    };
+    if (slot == u"shoes"_s) {
+        // shoesColourLayers_left / _right: the right boot's own textures where it has them.
+        const QJsonObject* shoes = item(u"shoes"_s, int(options.value(u"shoes"_s, 0)));
+        if (!shoes)
+            return out;
+        const bool right = material.contains(u"right"_s, Qt::CaseInsensitive);
+        const auto field = [&](const QString& name) {
+            const QString second = right ? shoes->value(name + u'2').toString() : QString();
+            return second.isEmpty() ? shoes->value(name).toString() : second;
+        };
+        tintedItem(field(u"colTexture"_s), field(u"matTexture"_s), field(u"nrmTexture"_s), u"shoes"_s, {}, u"boots"_s);
+        return out;
+    }
+    if (slot == u"headWear"_s) {
+        // helmetColourLayers: the helmet's own textures, in the four headwear colours.
+        const QJsonObject* helmet = item(u"helmet"_s, int(options.value(u"helmet"_s, 0)));
+        if (!helmet)
+            return out;
+        tintedItem(helmet->value(u"colTexture"_s).toString(), helmet->value(u"matTexture"_s).toString(),
+                   helmet->value(u"nrmTexture"_s).toString(), u"helmet"_s,
+                   {u"headwearColour1"_s, u"headwearColour2"_s, u"headwearColour3"_s, u"headwearColour4"_s}, u"headwear"_s);
+        return out;
+    }
+    return out;
+}
+
+} // namespace
+
 MaterialTexture materialTexture(const QString& slot, const QString& material, const Options& options) {
+    if (isR25() && slot != u"top"_s && slot != u"bottom"_s && slot != u"socks"_s)
+        return materialTextureR25(slot, material, options);
     MaterialTexture out;
     const auto single = [&](const QString& path, const QString& style) {
         out.kind = path.isEmpty() ? MaterialTexture::Kind::None : MaterialTexture::Kind::Single;
@@ -716,8 +1038,12 @@ MaterialTexture materialTexture(const QString& slot, const QString& material, co
             out.glossLayers = {gloss};
             out.gloss = 0.85f;
         } else {
-            out.normalLayers = layerGroup(tier1 ? u"tier1_headNormalLayers"_s : u"headNormalLayers"_s, options);
-            out.glossLayers = layerGroup(tier1 ? u"tier1_headMaterialLayers"_s : u"headMaterialLayers"_s, options);
+            // A tier 1 head's own normal / "mat" maps; a tier 2 head (a scanned face on the generic head) uses the
+            // created head's.
+            const QJsonObject* scanned = item(u"tier1head"_s, int(options.value(u"head"_s, 0)));
+            const bool ownMaps = tier1 && scanned && !truthy(*scanned, u"tier2"_s);
+            out.normalLayers = layerGroup(ownMaps ? u"tier1_headNormalLayers"_s : u"headNormalLayers"_s, options);
+            out.glossLayers = layerGroup(ownMaps ? u"tier1_headMaterialLayers"_s : u"headMaterialLayers"_s, options);
         }
         return out;
     }
@@ -866,8 +1192,14 @@ MaterialTexture materialTexture(const QString& slot, const QString& material, co
         if (!colour.isEmpty()) {
             layer(out.layers, part + u"_col"_s, std::nullopt, colour, {});
         } else {
-            layer(out.layers, part + u"_patternBase_col"_s, 0, {}, {tint(1)});
-            layer(out.layers, part + u"_patternLayers01_col"_s, int(options.value(part + u"_patternLayer01"_s, 0)), {},
+            // Rugby 25: the socks' base is the short socks' and their pattern the long socks' (as socksColourLayers),
+            // the pattern options "topPatternLayer01", "bottomPatternLayer01", "socksPatternLayer01".
+            const bool r25 = isR25();
+            const QString base = r25 && slot == u"socks"_s ? part + u"_short_patternBase_col"_s : part + u"_patternBase_col"_s;
+            const QString pattern = r25 && slot == u"socks"_s ? part + u"_long_patternLayers01_col"_s : part + u"_patternLayers01_col"_s;
+            const QString patternOption = r25 ? slot + u"PatternLayer01"_s : part + u"_patternLayer01"_s;
+            layer(out.layers, base, 0, {}, {tint(1)});
+            layer(out.layers, pattern, int(options.value(patternOption, 0)), {},
                   {tint(2), tint(3), tint(4)});
         }
         if (slot == u"top"_s)
@@ -899,7 +1231,10 @@ MaterialTexture materialTexture(const QString& slot, const QString& material, co
 }
 
 bool isKitOption(const QString& name) {
-    return name.startsWith(u"uniformTop"_s) || name.startsWith(u"uniformBottom"_s) || name.startsWith(u"uniformSocks"_s);
+    return name.startsWith(u"uniformTop"_s) || name.startsWith(u"uniformBottom"_s) || name.startsWith(u"uniformSocks"_s)
+           // Rugby 25's pattern options.
+           || name.startsWith(u"topPatternLayer"_s) || name.startsWith(u"bottomPatternLayer"_s)
+           || name.startsWith(u"socksPatternLayer"_s);
 }
 
 const QList<Kit>& licensedKits() {

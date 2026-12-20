@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Blobset-Tools VERSION 2.1.11.88 LANGUAGES CXX)
+project(Blobset-Tools VERSION 2.1.11.90 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -233,6 +233,9 @@ qt_add_executable(Blobset-Tools
     src/managers/rl26_career_editor_manager.h
     src/managers/rl26_career_editor_manager.cpp
     src/managers/rl26_career_names.inc
+    src/managers/r25_save_editor_manager.h
+    src/managers/r25_save_editor_manager.cpp
+    src/managers/r25_save_names.inc
     src/managers/commentary_editor_manager.h
     src/managers/commentary_editor_manager.cpp
     src/managers/dialogue_editor_manager.h

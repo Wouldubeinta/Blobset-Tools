@@ -22,6 +22,15 @@ namespace Rl26Character {
 
 using Options = QHash<QString, double>;
 
+/// Which game's character data the functions below use: Rugby League 26's, or Rugby 25's (the same builder and the
+/// same kind of scripts: design/characters/assetmapitems.lua and assetmap.lua, the data in r25_character_data.inc).
+/// Rugby 25's differences are handled here: its hair sides and beard parts follow the hair top / the scanned head
+/// ("...Derived" options), its hair, beard and cap textures are the hair top's / beard item's, its boots have left
+/// and right textures. The 3D viewer sets it when it opens a player (one player is shown at a time).
+enum class Game { Rl26, R25 };
+void setGame(Game game);
+Game game();
+
 /// The model slots, in drawing order.
 const QStringList& slotNames();
 

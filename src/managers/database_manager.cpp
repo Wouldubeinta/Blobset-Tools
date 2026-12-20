@@ -1048,9 +1048,14 @@ QVariantList DatabaseManager::matchLists() const {
     const BigAntDb::Schema& s = m_teams.schema();
     // The game's own lineup first (NRL 2026 / Union), then the rest, Nines last.
     QList<int> order;
-    for (int l = 1; l < s.lists.size(); ++l)
-        if (s.lists[l].name != u"roster"_s)
+    for (int l = 1; l < s.lists.size(); ++l) {
+        const QString& n = s.lists[l].name;
+        // Rugby 25 plays only its union lineups: its database's league and Nines lists are left as they are.
+        if (m_game == u"r25"_s && (n == u"LeagueMatch"_s || n == u"StandardMatch"_s || n.contains(u"Nine"_s)))
+            continue;
+        if (n != u"roster"_s)
             order << l;
+    }
     const auto rank = [&s](int l) {
         const QString& n = s.lists[l].name;
         return n == u"NRL2026Match"_s || n == u"UnionMatch"_s ? 0 : (n.contains(u"Nine"_s) ? 2 : 1);
@@ -1538,7 +1543,7 @@ QVariantList DatabaseManager::playerKits(int player) const {
                 for (const QVariant& f : jerseyFields(t, index)) {
                     const QVariantMap m = f.toMap();
                     const QString name = m.value(u"name"_s).toString();
-                    if (!name.startsWith(u"uniform"_s))
+                    if (!name.startsWith(u"uniform"_s) && !name.contains(u"PatternLayer"_s))   // (Rugby 25: topPatternLayer01, ...)
                         continue;
                     const QString kind = m.value(u"kind"_s).toString();
                     if (kind == u"colour"_s) {
@@ -1911,9 +1916,10 @@ QVariantList DatabaseManager::rawTables() const {
         const QVariantMap m = v.toMap();
         add(u"lineup:"_s + m.value(u"list"_s).toString(), u"Raw Team Lineup (%1)"_s.arg(m.value(u"title"_s).toString()));
     }
-    if (t.has(u"feederClubs#0"_s))
+    // (Rugby 25 doesn't use feeder clubs.)
+    if (t.has(u"feederClubs#0"_s) && m_game != u"r25"_s)
         add(u"feeder"_s, u"Raw Team Feeder Clubs"_s);
-    if (t.has(u"fedFromClubs#0"_s))
+    if (t.has(u"fedFromClubs#0"_s) && m_game != u"r25"_s)
         add(u"fedFrom"_s, u"Raw Team Fed From Clubs"_s);
     add(u"teams"_s, u"Raw Team Database"_s);
     add(u"players"_s, u"Raw Player Database"_s);

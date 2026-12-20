@@ -129,6 +129,8 @@ private:
     QPointer<QObject> m_editor;
     int m_player = -1;
     bool m_rll4 = false;   // The editor is Rugby League Live 4's (its rules and textures).
+    bool m_r25 = false;    // The editor is Rugby 25's (Rl26Character with Rugby 25's data).
+    void useGame() const;  // Rl26Character::setGame() for this editor's game.
     QHash<QString, QStringList> m_packTextures;   // RLL4: model path -> the textures its texture pack lists.
     // The kit pick (the view's own: a player's kit is their team's): kKitDefault = the first of the player's team
     // kits (m_teamKits, from the editor's playerKits()), kKitTeam + n = team kit n, -1 = plain. RLL4: maker * 1000 +

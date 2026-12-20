@@ -428,14 +428,14 @@ Item {
                                                                                      : "Edit the custom players and teams in " + appOrchestrator.currentGameName + "'s Academy save (AcademyData000.SAV)"
                             iconSource: "qrc:/qt/qml/com/wouldymods/blobset/assets/ext/save_editor_32.png"
                             text: "Save Editor";
-                            visible: ["Rugby League 26", "Rugby League Live 4", "Rugby League Live 3"].indexOf(appOrchestrator.currentGameName) >= 0
+                            visible: ["Rugby League 26", "Rugby League Live 4", "Rugby League Live 3", "Rugby 25"].indexOf(appOrchestrator.currentGameName) >= 0
                             onClicked: appOrchestrator.viewChanged("qrc:/qt/qml/com/wouldymods/blobset/qml/subview_viewers/SaveEditor.qml")
                         }
                         NavigationItem {
                             tip: "Edit a " + appOrchestrator.currentGameName + " career (" + (appOrchestrator.currentGameName === "Rugby League Live 3" ? "CAR000.SAV" : "Career000\\CareerData.SAV") + "): teams, players, settings, player status, contracts and competitions"
                             iconSource: "qrc:/qt/qml/com/wouldymods/blobset/assets/ext/career_editor_32.png"
                             text: "Career Editor";
-                            visible: ["Rugby League 26", "Rugby League Live 4", "Rugby League Live 3"].indexOf(appOrchestrator.currentGameName) >= 0
+                            visible: ["Rugby League 26", "Rugby League Live 4", "Rugby League Live 3", "Rugby 25"].indexOf(appOrchestrator.currentGameName) >= 0
                             onClicked: appOrchestrator.viewChanged("qrc:/qt/qml/com/wouldymods/blobset/qml/subview_viewers/CareerEditor.qml")
                         }
                         NavigationItem {

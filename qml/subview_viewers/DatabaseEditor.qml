@@ -401,10 +401,11 @@ Item {
         property var items: []
         property int index: 0
         property string unknownText: ""   // Shown when index is -1 (a value that isn't in the list).
+        property int labelWidth: 150
         signal commit(int index)
         spacing: 10
         Layout.fillWidth: true
-        FieldLabel { text: comboEdit.label; visible: comboEdit.label !== "" }
+        FieldLabel { text: comboEdit.label; visible: comboEdit.label !== ""; Layout.preferredWidth: comboEdit.labelWidth }
         BtComboBox {
             id: combo
             Layout.fillWidth: true
@@ -721,7 +722,7 @@ Item {
     component EditorTab: TabButton {
         id: tabButton
         property string iconUrl: ""
-        width: implicitWidth
+        width: visible ? implicitWidth : 0
         leftPadding: 16
         rightPadding: 16
         contentItem: Row {
@@ -1263,7 +1264,7 @@ Item {
                         EditorTab { text: "Squad"; iconUrl: editorRoot.tabIcon("Squad") }
                         EditorTab { text: "Lineups"; iconUrl: editorRoot.tabIcon("Lineups") }
                         EditorTab { text: "Jerseys"; iconUrl: editorRoot.tabIcon("Jerseys") }
-                        EditorTab { text: "Feeder Clubs"; iconUrl: editorRoot.tabIcon("Feeder Clubs") }
+                        EditorTab { text: "Feeder Clubs"; iconUrl: editorRoot.tabIcon("Feeder Clubs"); visible: !editorRoot.isR25 }   // (Rugby 25 doesn't use them.)
                     }
 
                     StackLayout {
@@ -1697,18 +1698,38 @@ Item {
                                 font.pixelSize: 13
                                 Layout.margins: 16
                             }
-                            RowLayout {
-                                visible: kitPage.info.ok === true
+                            // The jersey list | the jersey's fields, with a splitter between them (drag it to widen the
+                            // list). Always in the layout (shown / hidden with opacity): a SplitView that's hidden or
+                            // sized while its tab isn't showing keeps the panes' first sizes until the splitter is moved,
+                            // so it lays them out again whenever its size or visibility changes.
+                            SplitView {
+                                id: kitSplit
+                                opacity: kitPage.info.ok === true ? 1 : 0
+                                enabled: kitPage.info.ok === true
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                spacing: 0
+                                orientation: Qt.Horizontal
+                                function relayout() {
+                                    const w = kitSide.SplitView.preferredWidth
+                                    kitSide.SplitView.preferredWidth = w + 1
+                                    kitSide.SplitView.preferredWidth = w
+                                }
+                                onWidthChanged: Qt.callLater(relayout)
+                                onHeightChanged: Qt.callLater(relayout)
+                                onVisibleChanged: if (visible) Qt.callLater(relayout)
+                                onOpacityChanged: if (opacity > 0) Qt.callLater(relayout)
+                                handle: Rectangle {
+                                    implicitWidth: 4
+                                    color: kitHandleHover.hovered ? BtDarkStyle.accentColor : BtDarkStyle.borderDark
+                                    HoverHandler { id: kitHandleHover; cursorShape: Qt.SplitHCursor }
+                                }
 
                                 // Uniform list + which uniform the game uses where (scrolls on small screens).
                                 ScrollView {
                                     id: kitSide
-                                    Layout.preferredWidth: 280
-                                    Layout.fillHeight: true
-                                    Layout.minimumHeight: 0
+                                    SplitView.preferredWidth: 360
+                                    SplitView.minimumWidth: 240
+                                    SplitView.maximumWidth: 700
                                     clip: true
                                     contentWidth: availableWidth
                                     contentHeight: kitSideColumn.implicitHeight
@@ -1808,6 +1829,8 @@ Item {
                                             required property var modelData
                                             Layout.leftMargin: 10
                                             Layout.rightMargin: 10
+                                            // The label takes at most 45% so the box always has room in the list.
+                                            labelWidth: Math.min(170, Math.max(90, Math.round((kitSide.availableWidth - 30) * 0.45)))
                                             label: modelData.label
                                             items: (kitPage.info.uniforms || []).map((u) => (u.index + 1) + ". " + u.name)
                                             index: modelData.uniform
@@ -1818,12 +1841,11 @@ Item {
                                     Item { Layout.preferredHeight: 10 }
                                 }
                                 }
-                                Rectangle { width: 1; Layout.fillHeight: true; color: BtDarkStyle.borderDark }
 
                                 // The selected jersey's fields.
                                 ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
+                                    SplitView.fillWidth: true
+                                    SplitView.minimumWidth: 300
                                     spacing: 0
                                     Flow {
                                         Layout.fillWidth: true
@@ -2199,8 +2221,8 @@ Item {
                                         onCommit: (i) => editorRoot.setP("stateOfOrigin", 196 + i)
                                     }
                                     NumberEdit { visible: editorRoot.hasP("stateOfOrigin") && !editorRoot.isRl26 && !editorRoot.isR25; label: "State of Origin"; value: editorRoot.pn("stateOfOrigin"); to: 999; onCommit: (v) => editorRoot.setP("stateOfOrigin", v) }
-                                    NumberEdit { visible: editorRoot.hasP("originRepNumber"); label: "Origin Rep Number"; value: editorRoot.pn("originRepNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originRepNumber", v) }
-                                    NumberEdit { visible: editorRoot.hasP("originOtherNumber"); label: "Origin Other Number"; value: editorRoot.pn("originOtherNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originOtherNumber", v) }
+                                    NumberEdit { visible: editorRoot.hasP("originRepNumber") && !editorRoot.isR25; label: "Origin Rep Number"; value: editorRoot.pn("originRepNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originRepNumber", v) }
+                                    NumberEdit { visible: editorRoot.hasP("originOtherNumber") && !editorRoot.isR25; label: "Origin Other Number"; value: editorRoot.pn("originOtherNumber"); to: 50000; onCommit: (v) => editorRoot.setP("originOtherNumber", v) }
                                     ComboEdit {
                                         visible: editorRoot.hasP("cityVsCountry") && editorRoot.isRl26
                                         label: "City v Country"
@@ -2431,7 +2453,7 @@ Item {
                                 Layout.margins: 8
                                 spacing: 4
                                 SmallButton {
-                                    visible: (editorRoot.isRl26 || editorRoot.isRll4) && lookPage.fields.length > 0
+                                    visible: (editorRoot.isRl26 || editorRoot.isRll4 || editorRoot.isR25) && lookPage.fields.length > 0
                                     text: "3D Appearance Editor"
                                     accent: true
                                     tip: "Edit the player's look with a 3D preview (head, hair, beard, face sliders, body shape)"

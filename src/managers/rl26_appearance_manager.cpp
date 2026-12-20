@@ -334,6 +334,12 @@ void Rl26AppearanceManager::open(QObject* editor, int player) {
     // Rugby League Live 4: its save / career editors, or the database editor with an RLL4 database loaded.
     m_rll4Database = editor && editor->property("game").toString() == u"rll4"_s;
     m_rll4 = editor && (QString::fromLatin1(editor->metaObject()->className()).startsWith(u"Rll4"_s) || m_rll4Database);
+    // Rugby 25: its save / career editors, or the database editor with Rugby 25's database. Rugby League 26's builder
+    // with Rugby 25's data (Rl26Character::Game).
+    m_r25 = !m_rll4 && editor
+            && (QString::fromLatin1(editor->metaObject()->className()).startsWith(u"R25"_s)
+                || editor->property("game").toString() == u"r25"_s);
+    useGame();
     m_models.clear();
     m_firstBuild = true;
     m_texturesDirty = true;
@@ -386,6 +392,11 @@ void Rl26AppearanceManager::close() {
     }
 }
 
+void Rl26AppearanceManager::useGame() const {
+    if (!m_rll4)
+        Rl26Character::setGame(m_r25 ? Rl26Character::Game::R25 : Rl26Character::Game::Rl26);
+}
+
 void Rl26AppearanceManager::refresh() {
     if (!m_editor || m_player < 0)
         return;
@@ -394,6 +405,7 @@ void Rl26AppearanceManager::refresh() {
 }
 
 void Rl26AppearanceManager::readFields() {
+    useGame();   // Another editor's viewer may have shown another game's player meanwhile.
     QVariantList raw;
     if (m_editor)
         QMetaObject::invokeMethod(m_editor, "appearanceFields", Qt::DirectConnection, Q_RETURN_ARG(QVariantList, raw),
@@ -521,12 +533,25 @@ void Rl26AppearanceManager::readFields() {
         m_fields.append(f);
     }
     if (!m_fields.isEmpty()) {
-        // The kit pick: first in the kit group (the boots' fields), else its own group at the end.
+        // The kit pick: first in the jersey group; when the editor has none, a "Jersey" group of its own, just
+        // before the boots' group (else at the end).
         const QVariantMap kit = kitField();
         const QString group = kit.value(u"group"_s).toString();
+        QString bootsGroup;
+        for (const QVariant& v : std::as_const(m_fields)) {
+            const QVariantMap f = v.toMap();
+            if (f.value(u"name"_s).toString() == u"shoes"_s || f.value(u"name"_s).toString() == u"shirtTucked"_s) {
+                bootsGroup = f.value(u"group"_s).toString();
+                break;
+            }
+        }
+        // (An editor with all the look in one group, "Appearance": the new group goes at the end.)
+        if (!bootsGroup.contains(u"Boot"_s, Qt::CaseInsensitive))
+            bootsGroup.clear();
+        const QString before = m_groups.contains(group) ? group : bootsGroup;
         qsizetype at = m_fields.size();
-        for (qsizetype i = 0; i < m_fields.size(); ++i)
-            if (m_fields.at(i).toMap().value(u"group"_s).toString() == group) {
+        for (qsizetype i = 0; i < m_fields.size() && !before.isEmpty(); ++i)
+            if (m_fields.at(i).toMap().value(u"group"_s).toString() == before) {
                 at = i;
                 break;
             }
@@ -535,8 +560,13 @@ void Rl26AppearanceManager::readFields() {
             m_fields.insert(at + 1, QVariantMap{{u"key"_s, u"@collar"_s}, {u"name"_s, u"kitCollar"_s},
                                                 {u"label"_s, u"Collar Piece"_s}, {u"group"_s, group}, {u"kind"_s, u"bool"_s},
                                                 {u"control"_s, u"bool"_s}, {u"value"_s, m_showCollar}, {u"model"_s, true}});
-        if (!m_groups.contains(group))
-            m_groups.append(group);
+        if (!m_groups.contains(group)) {
+            const qsizetype g = bootsGroup.isEmpty() ? -1 : m_groups.indexOf(bootsGroup);
+            if (g >= 0)
+                m_groups.insert(g, group);
+            else
+                m_groups.append(group);
+        }
     }
     emit fieldsChanged();
 }
@@ -595,14 +625,13 @@ void Rl26AppearanceManager::applyKit() {
 }
 
 QVariantMap Rl26AppearanceManager::kitField() const {
-    QString group = u"Kit & Boots"_s;
-    for (const QVariant& v : std::as_const(m_fields)) {
-        const QVariantMap f = v.toMap();
-        if (f.value(u"name"_s).toString() == u"shoes"_s || f.value(u"name"_s).toString() == u"shirtTucked"_s) {
-            group = f.value(u"group"_s).toString();
+    // The jersey section: the editor's own jersey group when it has one ("Jersey"), else a "Jersey" group.
+    QString group = u"Jersey"_s;
+    for (const QString& g : std::as_const(m_groups))
+        if (g.contains(u"Jersey"_s, Qt::CaseInsensitive)) {
+            group = g;
             break;
         }
-    }
     QVariantList choices;
     if (!m_rll4) {
         // RL26: the player's teams' kits, plain, then every licensed kit of the player's sex.
@@ -705,6 +734,7 @@ void Rl26AppearanceManager::previewField(const QString& name, double value) {
 }
 
 void Rl26AppearanceManager::rebuild(bool modelsMayChange) {
+    useGame();
     if (modelsMayChange || m_models.isEmpty())
         m_models = m_rll4 ? Rll4Character::models(m_options) : Rl26Character::models(m_options);
 
@@ -787,6 +817,7 @@ QColor Rl26AppearanceManager::colourFor(const QString& slot) const {
 
 void Rl26AppearanceManager::updateGeometry(bool reshapeOnly) {
     Q_UNUSED(reshapeOnly)   // Whether the parts stay is decided from what they are (below).
+    useGame();
     const QHash<QString, float> weights = m_rll4 ? Rll4Character::shapeWeights(m_options) : Rl26Character::shapeWeights(m_options);
 
     // The parts: one per material of each model.
@@ -967,7 +998,9 @@ void Rl26AppearanceManager::updateGeometry(bool reshapeOnly) {
     if (!problems.isEmpty())
         setStatus(false, u"Couldn't load: "_s + problems.join(u"; "_s));
     else if (!any)
-        setStatus(false, u"No models: is Rugby League 26's blobset loaded?"_s);
+        setStatus(false, m_rll4  ? u"No models: is Rugby League Live 4's blobset loaded?"_s
+                         : m_r25 ? u"No models: is Rugby 25's blobset loaded?"_s
+                                 : u"No models: is Rugby League 26's blobset loaded?"_s);
     else
         setStatus(true, u"%1 part(s), %2 blend shape(s) active"_s.arg(m_partList.size()).arg(weights.size()));
 

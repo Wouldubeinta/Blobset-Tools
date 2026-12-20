@@ -1,3 +1,53 @@
+v2.1.11.90
+
+  New
+  •  Rugby 25 Save Editor and Career Editor: Tools > Save Editor opens the Academy save
+     (Saved Games\Rugby 25\Profile\AcademyData000.SAV) and Tools > Career Editor a career save
+     (Saved Games\Rugby 25\Career000\CareerData.SAV), laid out like the Rugby League 26 editors. Teams: names,
+     colours, logo, commentary, stadiums (custom stadiums too), jerseys, roster and the union lineups with their
+     roles. Players: details, ratings (the game's own OVR), appearance and stats, and a Raw tab for each record. The
+     career editor adds Career Settings, Team & Player Selection, Player Status, Contracts, Retirements, Ladder and
+     Fixtures (with each match's stats)
+  •  Rugby 25 Save and Career Editors: the players' Commentary Name and the teams' Commentary Team are drop downs
+     of the names the game can say (sound\dialogue.mempack.m3mp: dialogue_wildcardhash_surnames / _teams)
+  •  3D Appearance Editor: Rugby 25 too, from the Appearance tab of the Database, Save and Career Editors - heads,
+     hair, beards, caps, headwear, boots and the team's kit (with the kit's pattern layers), built and textured the
+     way the game builds them
+  •  Rugby 25 Save Editor (Academy): Add to the roster lists the game's database players as well as the save's own
+     (the game's Academy clubs can have both), with their club, position, age and rating. Load Rugby 25's blobset
+     for them
+
+  Improved
+  •  Rugby 25 Career Editor: Career Settings has the game's drop downs - Half Length (5, 7, 10, 15, 20 or 40
+     minutes), Match Difficulty (Easiest - Hardest), Coach Recruiting Difficulty (Always Get Your Player /
+     Realistic) and Injuries (None / Reduced / Realistic). Match Difficulty sets the difficulty index the game reads
+     as well
+  •  Rugby 25 Career Editor: the Ladder counts each competition's bonus points (BP) - Top 14 / Pro D2: a win by 3
+     or more tries more than the opponent and a loss by 5 or less; URC / Premiership: 4 or more tries and a loss
+     by 7 or less - and shows each team's last five results (Past 5), as the game's ladder does
+  •  Rugby 25 Career Editor: Match Stats shows the game's union stats - Tries, Conversions, Penalty Goals, Drop
+     Goals, Territory, Possession, Metres Gained, Kick Metres Gained, Line Breaks, Tackles, Missed Tackles,
+     Penalties Conceded, Handling Errors, Lineout / Scrum / Ruck / Maul Wins and cards - and the players' Player
+     Stats columns are the game's (MINS AR P T MT TB LB K KMG TA HE PC TRIES C FG PG)
+  •  3D Appearance Editor: the Kit pick (and RLL4's Collar Piece) is in the Jersey section instead of Boots, in
+     every game
+  •  Database Editor: the Jersey section has a splitter between the jersey list and its fields (drag it), so long
+     names and labels aren't cut off - every game, as in the Save and Career Editors
+  •  Rugby 25 editors: things Rugby 25 doesn't use aren't shown - the Standard (League) and Nines lineups (they're
+     left in the files as they are), Feeder Clubs, State of Origin, City v Country, All Stars and the Origin rep
+     numbers, and Half Length Auckland Nines in Career Settings
+
+  Fixed
+  •  Rugby 25 Save and Career Editors: names with accents showed as "Montpellier HÃ©rault Rugby". Rugby 25 keeps
+     its text in UTF-8, and the editors read and write it that way now
+  •  Rugby 25 Career Editor: every club fixture was shown at Stade de France; it's the home club's ground now
+     (e.g. Stade Jean-Dauger for Aviron Bayonnais). Match Stats' Tries showed 0, and Completions / Errors (rugby
+     league stats) were shown for union matches
+  •  Rugby 25 Save and Career Editors: a custom team made in the game (its logo an icon number outside the game's
+     list) showed no logo; it shows Custom now
+  •  3D Appearance Editor (Rugby League 26): the face and body shapes were applied at the wrong scale, the skin was
+     missing its male / female layers, and some heads were missing their own colour and normal maps
+
 v2.1.11.88
 
   New

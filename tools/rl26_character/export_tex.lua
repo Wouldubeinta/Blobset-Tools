@@ -12,13 +12,19 @@ for _,g in ipairs({"headColourLayers","tier1_headColourLayers","eyesColourLayers
   for _,L in ipairs(am[g]) do
     local e = {guid=L.guid, option=L.option, intensity=L.intensity}
     if type(L.map)=="function" then e.mapM = L.map(mk(0)); e.mapF = L.map(mk(1)) else e.map = L.map end
-    for _,m in ipairs({e.map, e.mapM, e.mapF}) do if m then maps[m]=true end end
+    for _,m in pairs({e.map or false, e.mapM or false, e.mapF or false}) do if m then maps[m]=true end end
     if type(L.guidName)=="string" then e.guidName = L.guidName
     elseif type(L.guidName)=="function" then
       local b = body(L.guidName)
       local fn = b:match("var_0_(%d+)%(")
       local slot = ({["24"]="moustache",["25"]="chinhair",["26"]="sideburns"})[fn]
       local field = b:match("%.([%w_]+)$") or b:match("and var_[%d_]+%.([%w_]+)")
+      -- Rugby 25: local x = "<moustache|sideburns|chinhair>" ... return <item>.<field> (the item of its Derived option).
+      local r25slot = b:match('local var_[%d_]+ = "(%w+)"')
+      local r25field = b:match('return var_[%d_]+%.([%w_]+)')
+      if not slot and (r25slot == "moustache" or r25slot == "sideburns" or r25slot == "chinhair") and r25field then
+        slot = r25slot; field = r25field
+      end
       e.guidNameFrom = slot; e.guidNameField = field
       if not slot then
         local n = b:match('or "([%w_]+)"')
@@ -38,7 +44,11 @@ for _,g in ipairs({"headColourLayers","tier1_headColourLayers","eyesColourLayers
 end
 -- direct texture item maps
 for _,m in ipairs({"hairColMap_textures","beardColMap_textures","hairCap_col","hairTie_textures_col","headBand_textures_col","eyelashStrand_col",
-                "shoes_col","shoes_mat","shoes_nrm","helmet_col","helmet_mat","helmet_nrm"}) do maps[m]=true end
+                "shoes_col","shoes_mat","shoes_nrm","helmet_col","helmet_mat","helmet_nrm",
+                -- Rugby 25's too
+                "hairMatMap_textures","hairDirMap_textures","beardMatMap_textures","beardDirMap_textures","hairCap_mat","beardCap_col",
+                "hairAccessory_textures","eye_textures_base","uniformSocks_short_patternBase_col","uniformSocks_long_patternBase_col",
+                "uniformSocks_short_patternLayers01_col","uniformSocks_long_patternLayers01_col"}) do maps[m]=true end
 -- the kit's textures (uniformTop/Bottom/SocksColourLayers, ...MaterialLayers, ...NormalLayers): the licensed kits'
 -- own textures, the custom kits' base / pattern / collar layers and the "mat" / normal maps
 for _,part in ipairs({"uniformTop","uniformBottom","uniformSocks"}) do

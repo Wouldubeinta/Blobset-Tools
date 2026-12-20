@@ -8,9 +8,10 @@ import com.wouldymods.blobset 1.0
 // Save Editor: the custom players and teams in the Academy save (AcademyData000.SAV), laid out like the Database
 // Editor. Rugby League 26: SaveEditorManager; Rugby League Live 4: Rll4SaveEditorManager (a port of Wouldy's RLL4
 // Save Editor); Rugby League Live 3: Rll3SaveEditorManager. They do the file work and hold the mapped fields, with
-// the same API. CareerEditor.qml is this in career mode (careerMode): Rugby League Live 4's career save
-// (Rll4CareerEditorManager) or Rugby League Live 3's (Rll3CareerEditorManager), with a Career list (settings,
-// player status, contracts, retirements, competitions).
+// the same API. Rugby 25: R25SaveEditorManager (its Academy, every field found through the save's own type table).
+// CareerEditor.qml is this in career mode (careerMode): Rugby League Live 4's career save (Rll4CareerEditorManager),
+// Rugby League Live 3's (Rll3CareerEditorManager), Rugby League 26's (Rl26CareerEditorManager) or Rugby 25's
+// (R25CareerEditorManager), with a Career list (settings, player status, contracts, retirements, competitions).
 Item {
     id: editorRoot
     anchors.fill: parent
@@ -36,7 +37,7 @@ Item {
     // The detail tabs for what's open; the pages are found by name (pageIndex), so teams and players share them.
     readonly property var tabNames: kind === "career" ? ((careerItemsModel[recordIndex] || {}).tabs || [])
                                   : isLive ? (kind === "team" ? ["Details", "Stadiums", "Roster", "Lineup", "Jerseys", "Raw"]
-                                                              : (isRll4 || isCareer ? ["Identity", "Ratings", "Appearance", "Stats", "Raw"]
+                                                              : (isRll4 || isCareer || isR25 ? ["Identity", "Ratings", "Appearance", "Stats", "Raw"]
                                                                         : ["Identity", "Ratings", "Appearance", "Raw"]))
                                            : (kind === "team" ? (hasLineupApi ? ["Details", "Stadiums", "Feeder Clubs", "Roster", "Lineup", "Jerseys", "Raw"]
                                                                               : ["Details", "Stadiums", "Feeder Clubs", "Roster", "Jerseys", "Raw"])
@@ -79,9 +80,12 @@ Item {
     // (and RLL4 stats).
     readonly property bool isRll4: appOrchestrator.currentGameName === "Rugby League Live 4"
     readonly property bool isRll3: appOrchestrator.currentGameName === "Rugby League Live 3"
-    readonly property bool isRl26: !isRll3 && !isRll4
+    // Rugby 25: R25SaveEditorManager (the Academy) / R25CareerEditorManager, both with the career editors' API.
+    readonly property bool isR25: appOrchestrator.currentGameName === "Rugby 25"
+    readonly property bool isRl26: !isRll3 && !isRll4 && !isR25
     readonly property bool isRl26Career: careerMode && isRl26   // Rugby League 26's career save (Rl26CareerEditorManager).
-    readonly property bool isLive: isRll3 || isRll4 || isRl26Career   // The editors of all teams and players.
+    readonly property bool isLive: isRll3 || isRll4 || isRl26Career || isR25   // The editors of all teams and players.
+    readonly property bool isAcademy: !careerMode && (isRl26 || isR25)   // The save holds only the Academy's own records.
     readonly property bool isCareer: careerMode && isLive
     // The career editors' icons (the C# editors'): assets/editors/<name>.png.
     readonly property string editorIconDir: "qrc:/qt/qml/com/wouldymods/blobset/assets/editors/"
@@ -118,8 +122,9 @@ Item {
         return ({ "settings": "SET", "selection": "SEL", "status": "ST", "contracts": "CON", "retirements": "RET",
                   "competitions": "COMP" })[key] || ""
     }
-    readonly property string gameTitle: isRll4 ? "Rugby League Live 4" : isRll3 ? "Rugby League Live 3" : "Rugby League 26"
-    readonly property var save: isCareer ? (isRll4 ? rll4Career : isRll3 ? rll3Career : rl26Career) : isRll4 ? rll4Save : isRll3 ? rll3Save : rl26Save
+    readonly property string gameTitle: isRll4 ? "Rugby League Live 4" : isRll3 ? "Rugby League Live 3" : isR25 ? "Rugby 25" : "Rugby League 26"
+    readonly property var save: isCareer ? (isRll4 ? rll4Career : isRll3 ? rll3Career : isR25 ? r25Career : rl26Career)
+                                         : isRll4 ? rll4Save : isRll3 ? rll3Save : isR25 ? r25Save : rl26Save
     // The save's file name and what's in it (for the texts).
     readonly property string saveFileName: isCareer ? (isRll3 ? "CAR000.SAV" : "CareerData.SAV") : isRll3 ? "FED000.SAV" : "AcademyData000.SAV"
     readonly property string saveContents: isCareer ? "The career save: every team and player, the career's settings, contracts and competitions"
@@ -133,6 +138,8 @@ Item {
     Rll4CareerEditorManager { id: rll4Career }
     Rll3CareerEditorManager { id: rll3Career }
     Rl26CareerEditorManager { id: rl26Career }
+    R25SaveEditorManager { id: r25Save }
+    R25CareerEditorManager { id: r25Career }
     Connections {
         target: editorRoot.save
         function onRevisionChanged() { refreshTimer.restart() }
@@ -156,11 +163,21 @@ Item {
         property string lastFileCareer: ""
         property string lastFileCareer3: ""
         property string lastFileCareer26: ""
+        property string lastFileR25: ""
+        property string lastFileCareer25: ""
         property real splitWidth: 420
     }
-    function lastFile() { return isCareer ? (isRll4 ? settings.lastFileCareer : isRll3 ? settings.lastFileCareer3 : settings.lastFileCareer26) : isRll4 ? settings.lastFileRll4 : isRll3 ? settings.lastFileRll3 : settings.lastFile }
+    function lastFile() {
+        if (isR25)
+            return isCareer ? settings.lastFileCareer25 : settings.lastFileR25
+        return isCareer ? (isRll4 ? settings.lastFileCareer : isRll3 ? settings.lastFileCareer3 : settings.lastFileCareer26) : isRll4 ? settings.lastFileRll4 : isRll3 ? settings.lastFileRll3 : settings.lastFile
+    }
     function rememberFile(path) {
-        if (isCareer && isRll4)
+        if (isR25 && isCareer)
+            settings.lastFileCareer25 = path
+        else if (isR25)
+            settings.lastFileR25 = path
+        else if (isCareer && isRll4)
             settings.lastFileCareer = path
         else if (isCareer && isRll3)
             settings.lastFileCareer3 = path
@@ -329,7 +346,14 @@ Item {
     }
     function roleShort(name) {
         const map = { "Fullback": "FB", "Winger": "WG", "Centre": "C", "Five-Eighth": "FE", "Halfback": "HB",
-                      "Prop": "FR", "Hooker": "HK", "Second Row": "SR", "Lock": "L" }
+                      "Prop": "FR", "Hooker": "HK", "Second Row": "SR", "Lock": "L",
+                      // Rugby 25 (R25Lists::roles)
+                      "Rugby League Wing": "W", "Winger Left": "WL", "Winger Right": "WR", "Rugby League Centre": "C",
+                      "Inside Centre": "IC", "Outside Centre": "OC", "Rugby League FiveEight": "FE",
+                      "Rugby League Halfback": "HB", "Fly Half": "FH", "Scrum Half": "SH", "Rugby League Front Row": "FR",
+                      "Prop Left": "PL", "Prop Right": "PR", "Rugby League Second Row": "SR", "Rugby League Lock": "L",
+                      "Lock Left": "LL", "Lock Right": "LR", "Flank?": "FK", "Open Flank": "OF", "Blind Flank": "BF",
+                      "Number Eight": "N8" }
         return map[name] || "?"
     }
     // Rugby League 26's field names -> Rugby League Live 4's / 3's (for the banners).
@@ -1081,6 +1105,7 @@ Item {
         id: playersView
         property var team: ({})
         property var players: []
+        property var columns: []   // Empty: MatchPlayers' own (league) columns.
         signal back()
         signal openPlayer(int playerIndex)
         spacing: 8
@@ -1113,6 +1138,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             players: playersView.players
+            customColumns: playersView.columns
             onOpenPlayer: (playerIndex) => playersView.openPlayer(playerIndex)
         }
     }
@@ -1122,7 +1148,9 @@ Item {
         id: matchPlayers
         property var players: []
         signal openPlayer(int playerIndex)
-        readonly property var columns: [["#", "shirt", 34], ["Player", "name", -1], ["Rating", "rating", 56], ["T", "tries", 34],
+        // [title, key, width]: the league columns, or the match's own (Rugby 25: the game's union columns).
+        property var customColumns: []
+        readonly property var columns: customColumns.length > 0 ? customColumns : [["#", "shirt", 34], ["Player", "name", -1], ["Rating", "rating", 56], ["T", "tries", 34],
                                         ["TA", "tryAssists", 34], ["Goals", "goals", 50], ["Runs", "runs", 44],
                                         ["Metres", "metres", 54], ["LB", "lineBreaks", 34], ["Off", "offloads", 36],
                                         ["Tkl", "tackles", 38], ["Miss", "missed", 40], ["Err", "errors", 36],
@@ -1567,8 +1595,8 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
-                        text: editorRoot.save.loaded ? editorRoot.save.teamCount + (editorRoot.isLive ? " teams  ·  " : " custom teams  ·  ")
-                                                       + editorRoot.save.playerCount + (editorRoot.isLive ? " players  ·  " : " custom players  ·  ") + editorRoot.save.filePath
+                        text: editorRoot.save.loaded ? editorRoot.save.teamCount + (editorRoot.isLive && !editorRoot.isAcademy ? " teams  ·  " : " custom teams  ·  ")
+                                                       + editorRoot.save.playerCount + (editorRoot.isLive && !editorRoot.isAcademy ? " players  ·  " : " custom players  ·  ") + editorRoot.save.filePath
                                           : editorRoot.saveContents + " (" + editorRoot.saveFileName + ")"
                         color: BtDarkStyle.textDim
                         font.pixelSize: 11
@@ -1576,7 +1604,7 @@ Item {
                 }
                 HeaderButton {
                     text: "Raw Databases"
-                    tip: "Every " + (editorRoot.isLive ? "" : "custom ") + "player and team as a table (players, skills, teams, rosters, lineups"
+                    tip: "Every " + (editorRoot.isLive && !editorRoot.isAcademy ? "" : "custom ") + "player and team as a table (players, skills, teams, rosters, lineups"
                          + (editorRoot.isCareer ? ", leagues, player status" : "") + "): edit the values in place and export / import them as CSV, like the C# editors' Raw Databases"
                     iconSource: editorRoot.editorIconDir + "raw_database.png"
                     enabled: editorRoot.save.loaded && typeof editorRoot.save.rawTables === "function"
@@ -1748,7 +1776,7 @@ Item {
                             wrapMode: Text.WordWrap
                             color: BtDarkStyle.textDim
                             font.pixelSize: 12
-                            text: editorRoot.isLive ? "No teams in this save." : "No custom teams in this save (make them in the game's Academy)."
+                            text: editorRoot.isLive && !editorRoot.isAcademy ? "No teams in this save." : "No custom teams in this save (make them in the game's Academy)."
                         }
                     }
 
@@ -1825,7 +1853,7 @@ Item {
                             wrapMode: Text.WordWrap
                             color: BtDarkStyle.textDim
                             font.pixelSize: 12
-                            text: editorRoot.isLive ? "No players in this save." : "No custom players in this save (make them in the game's Academy)."
+                            text: editorRoot.isLive && !editorRoot.isAcademy ? "No players in this save." : "No custom players in this save (make them in the game's Academy)."
                         }
                     }
 
@@ -1997,7 +2025,7 @@ Item {
                                 Layout.fillWidth: true
                             }
                             Text {
-                                text: "ID " + editorRoot.fieldValue("id") + (editorRoot.isLive && !editorRoot.isRl26 ? "  ·  born " : "  ·  age ") + editorRoot.fieldValue("age")
+                                text: "ID " + editorRoot.fieldValue("id") + (editorRoot.isRll3 || editorRoot.isRll4 ? "  ·  born " : "  ·  age ") + editorRoot.fieldValue("age")
                                       + "  ·  " + editorRoot.choiceName("preferredRolePrimary")
                                       + (editorRoot.fieldValue("sex") === true ? "  ·  Female" : "")
                                       + "  ·  data offset " + editorRoot.save.recordOffset(editorRoot.kind, editorRoot.recordIndex)
@@ -2188,7 +2216,7 @@ Item {
                                 Layout.margins: 8
                                 spacing: 4
                                 SmallButton {
-                                    visible: !editorRoot.isRll3 && editorRoot.lookModel.length > 0   // RL26 and RLL4 (save and career)
+                                    visible: !editorRoot.isRll3 && editorRoot.lookModel.length > 0   // RL26, Rugby 25 and RLL4 (save and career)
                                     text: "3D Appearance Editor"
                                     accent: true
                                     tip: "Edit the player's look with a 3D preview (head, hair, beard, face sliders, body shape)"
@@ -2407,7 +2435,7 @@ Item {
                             color: BtDarkStyle.textDim
                             font.pixelSize: 11
                             font.italic: true
-                            text: "Double-click " + (editorRoot.isLive ? "a player from this save" : "an Academy player") + " to open them. The game wants " + editorRoot.save.rosterMin() + " to "
+                            text: "Double-click " + (editorRoot.isLive && !editorRoot.isAcademy ? "a player from this save" : "an Academy player") + " to open them. The game wants " + editorRoot.save.rosterMin() + " to "
                                   + editorRoot.save.rosterMax() + " players."
                         }
                     }
@@ -2657,8 +2685,12 @@ Item {
                                 enabled: lineupPage.lists.length > 0 && lineupPage.lists.length < 8
                                 onClicked: {
                                     const added = editorRoot.save.addLineup(editorRoot.recordIndex)
+                                    // (Rugby 25 lists only its union lineups: the new one's place in the list, by its key.)
                                     if (added >= 0)
-                                        Qt.callLater(() => lineupKind.currentIndex = added)
+                                        Qt.callLater(() => {
+                                            const at = lineupPage.lists.findIndex((l) => l.list === "L" + added)
+                                            lineupKind.currentIndex = at >= 0 ? at : added
+                                        })
                                 }
                             }
                             SmallButton {
@@ -2999,8 +3031,12 @@ Item {
                                 anchors.rightMargin: 12
                                 spacing: 6
                                 Repeater {
-                                    model: [["#", 28], ["Team", -1], ["P", 34], ["W", 34], ["D", 34], ["L", 34], ["B", 34], ["For", 44],
-                                            ["Ag", 44], ["+/-", 48], ["Home", 50], ["Away", 50], ["Pts", 40]]
+                                    // Rugby 25: bonus points in place of byes, and the last five results (the game's ladder).
+                                    model: editorRoot.isR25
+                                           ? [["#", 28], ["Team", -1], ["P", 34], ["W", 34], ["D", 34], ["L", 34], ["BP", 34], ["For", 44],
+                                              ["Ag", 44], ["+/-", 48], ["Home", 50], ["Away", 50], ["Pts", 40], ["Past 5", 84]]
+                                           : [["#", 28], ["Team", -1], ["P", 34], ["W", 34], ["D", 34], ["L", 34], ["B", 34], ["For", 44],
+                                              ["Ag", 44], ["+/-", 48], ["Home", 50], ["Away", 50], ["Pts", 40]]
                                     Text {
                                         required property var modelData
                                         text: modelData[0]
@@ -3091,8 +3127,11 @@ Item {
                                         }
                                     }
                                     Repeater {
-                                        model: [["played", 34], ["wins", 34], ["draws", 34], ["lost", 34], ["byes", 34], ["for", 44],
-                                                ["against", 44], ["diff", 48], ["home", 50], ["away", 50], ["points", 40]]
+                                        model: editorRoot.isR25
+                                               ? [["played", 34], ["wins", 34], ["draws", 34], ["lost", 34], ["bonus", 34], ["for", 44],
+                                                  ["against", 44], ["diff", 48], ["home", 50], ["away", 50], ["points", 40]]
+                                               : [["played", 34], ["wins", 34], ["draws", 34], ["lost", 34], ["byes", 34], ["for", 44],
+                                                  ["against", 44], ["diff", 48], ["home", 50], ["away", 50], ["points", 40]]
                                         Text {
                                             required property var modelData
                                             text: ladderRow.modelData[modelData[0]]
@@ -3101,6 +3140,29 @@ Item {
                                             font.bold: modelData[0] === "points"
                                             horizontalAlignment: Text.AlignHCenter
                                             Layout.preferredWidth: modelData[1]
+                                        }
+                                    }
+                                    // Rugby 25: the last five results, oldest first (W / L / D as the game shows them).
+                                    Row {
+                                        visible: editorRoot.isR25
+                                        spacing: 3
+                                        Layout.preferredWidth: 84
+                                        Repeater {
+                                            model: (ladderRow.modelData.form || "").split("")
+                                            Rectangle {
+                                                required property string modelData
+                                                width: 14
+                                                height: 14
+                                                radius: 2
+                                                color: modelData === "W" ? "#2e9e48" : modelData === "L" ? "#d63c3c" : "#9e9e9e"
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: parent.modelData
+                                                    color: "white"
+                                                    font.pixelSize: 9
+                                                    font.bold: true
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3113,7 +3175,9 @@ Item {
                             color: BtDarkStyle.textDim
                             font.pixelSize: 11
                             font.italic: true
-                            text: "Worked out from the season's results so far (a bye is worth 2 points). The marked teams make the finals. Double-click a team to open it."
+                            text: editorRoot.isR25
+                                  ? "Worked out from the season's results so far, with the competition's points and bonus points (BP). The marked teams make the finals. Double-click a team to open it."
+                                  : "Worked out from the season's results so far (a bye is worth 2 points). The marked teams make the finals. Double-click a team to open it."
                         }
                     }
 
@@ -3426,7 +3490,7 @@ Item {
         // The big and small halves of a team's name ("Cronulla-Sutherland" over "Sharks"), as the C# editor shows it.
         function clubOf(t) { return t.club || t.name || "" }
         function locationOf(t) { return t.club ? (t.location || "") : "" }
-        readonly property var scorerKinds: [["Tries", "tries"], ["Goals", "conversions"], ["Penalty Goals", "penaltyGoals"], ["Field Goals", "fieldGoals"]]
+        readonly property var scorerKinds: stats.scorerKinds || [["Tries", "tries"], ["Goals", "conversions"], ["Penalty Goals", "penaltyGoals"], ["Field Goals", "fieldGoals"]]
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(editorRoot.width - 40, 1240)
@@ -3862,6 +3926,7 @@ Item {
                 MatchPlayersView {
                     team: matchPopup.home
                     players: matchPopup.stats.homePlayers || []
+                    columns: matchPopup.stats.playerColumns || []
                     onBack: matchPopup.view = 0
                     onOpenPlayer: (playerIndex) => {
                         matchPopup.close()
@@ -3871,6 +3936,7 @@ Item {
                 MatchPlayersView {
                     team: matchPopup.away
                     players: matchPopup.stats.awayPlayers || []
+                    columns: matchPopup.stats.playerColumns || []
                     onBack: matchPopup.view = 0
                     onOpenPlayer: (playerIndex) => {
                         matchPopup.close()

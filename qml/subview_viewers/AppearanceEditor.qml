@@ -6,7 +6,7 @@ import QtQuick3D
 import QtQuick3D.Helpers
 import com.wouldymods.blobset 1.0
 
-// Rugby League 26 appearance editor: the player built in 3D from their appearance, with the appearance fields beside
+// Rugby League 26 / Rugby 25 / Rugby League Live 4 appearance editor: the player built in 3D from their appearance, with the appearance fields beside
 // it (sliders, the game's lists of heads / hair styles / beards / boots ...). It covers the Database, Save and Career
 // editors (their Appearance tab's "3D Appearance Editor" button opens it); edits go through that editor
 // (Rl26AppearanceManager), so they're saved with it. Back (or Esc) returns to the editor.
